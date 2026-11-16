@@ -89,7 +89,7 @@ from sexpdata import Symbol
 
 # Import symbol cache for multi-unit component support
 from ..core.symbol_cache import get_symbol_cache
-from ..schematic.sheet_interface import shared_net_names
+from ..schematic.sheet_interface import globally_shared_net_names, shared_net_names
 
 # Use optimized symbol cache from kicad_symbol_cache for better performance,
 # but keep Python fallback for graphics data
@@ -1038,6 +1038,18 @@ class SchematicWriter:
             f"🏁 PLACE_COMPONENTS: ✅ PLACEMENT COMPLETE in {total_time*1000:.2f}ms"
         )
 
+    def _globally_shared_net_names(self) -> set:
+        """
+        Cached wrapper around globally_shared_net_names() for this writer's
+        whole-project circuit registry (self.all_subcircuits includes the
+        root circuit and every subcircuit at every depth).
+        """
+        cached = getattr(self, "_globally_shared_net_names_cache", None)
+        if cached is None:
+            cached = globally_shared_net_names(self.all_subcircuits.values())
+            self._globally_shared_net_names_cache = cached
+        return cached
+
     def _is_net_hierarchical(self, net_obj):
         """
         Check if a net should have a hierarchical label (vs local label).
@@ -1669,56 +1681,53 @@ class SchematicWriter:
                     f"Created sheet pin '{net_name}' at position ({pin_x}, {pin_y})"
                 )
 
-                label_x = pin_x
-                label = Label(
-                    uuid=str(uuid_module.uuid4()),
-                    position=Point(label_x, pin_y),
-                    text=net_name,
-                    label_type=LabelType.HIERARCHICAL,
-                    rotation=0.0,
-                )
-
-                # Add to schematic _data directly to bypass kicad-sch-api methods
-                if not hasattr(self.schematic, "_data"):
-                    self.schematic.labels.append(label)
-                else:
-                    # Hierarchical labels go in separate list
-                    if label.label_type == LabelType.HIERARCHICAL:
-                        if "hierarchical_labels" not in self.schematic._data:
-                            self.schematic._data["hierarchical_labels"] = []
-
-                        # Use canonical justification calculation from label_utils
-                        from ..schematic.label_utils import calculate_hierarchical_label_justify
-                        justify = calculate_hierarchical_label_justify(label.rotation)
-
-                        label_dict = {
-                            "uuid": label.uuid,
-                            "position": {"x": label.position.x, "y": label.position.y},
-                            "text": label.text,
-                            "rotation": label.rotation,
-                            "size": label.size,
-                            "shape": (
-                                label.shape if label.shape else "input"
-                            ),  # Default to "input" if None
-                            "justify": justify,
-                        }
-                        self.schematic._data["hierarchical_labels"].append(label_dict)
+                # A sheet pin alone does not connect to a *sibling* sheet's
+                # same-named pin -- sheet pins only ever carry a net down
+                # into their own sheet's hierarchical label, or up to
+                # whatever the parent does with that name on the parent's
+                # own page. For a net shared between two siblings (not just
+                # parent/child), the only thing that actually joins them is
+                # ordinary same-page net-label name-matching on the parent
+                # page itself. A previous version of this code placed a
+                # HIERARCHICAL-type Label at the pin's position instead,
+                # but hierarchical labels have no defined connectivity
+                # meaning outside an actual sheet boundary and were
+                # producing wrong/dropped nets when two sibling sheets
+                # shared a net (see
+                # docs/notes/circuit-synth-hierarchical-sheet-net-bug.md in
+                # the pcb_design_test project for the reproduction). A plain
+                # LOCAL label at the same position -- only for nets actually
+                # shared with a sibling, not every exposed net -- fixes it:
+                # local labels of the same name anywhere on one page connect
+                # without a wire, which is exactly what's needed here since
+                # every sibling's sheet pin for this net lives on this same
+                # parent page.
+                if net_name in self._globally_shared_net_names():
+                    sibling_join_label = Label(
+                        uuid=str(uuid_module.uuid4()),
+                        position=Point(pin_x, pin_y),
+                        text=net_name,
+                        label_type=LabelType.LOCAL,
+                        rotation=0.0,
+                    )
+                    if not hasattr(self.schematic, "_data"):
+                        self.schematic.labels.append(sibling_join_label)
                     else:
                         if "labels" not in self.schematic._data:
                             self.schematic._data["labels"] = []
-                        label_dict = {
-                            "uuid": label.uuid,
-                            "position": {"x": label.position.x, "y": label.position.y},
-                            "text": label.text,
-                            "label_type": (
-                                label.label_type.value
-                                if hasattr(label.label_type, "value")
-                                else label.label_type
-                            ),
-                            "rotation": label.rotation,
-                            "size": label.size,
-                        }
-                        self.schematic._data["labels"].append(label_dict)
+                        self.schematic._data["labels"].append(
+                            {
+                                "uuid": sibling_join_label.uuid,
+                                "position": {
+                                    "x": sibling_join_label.position.x,
+                                    "y": sibling_join_label.position.y,
+                                },
+                                "text": sibling_join_label.text,
+                                "label_type": sibling_join_label.label_type.value,
+                                "rotation": sibling_join_label.rotation,
+                                "size": sibling_join_label.size,
+                            }
+                        )
 
             # Add sheet to schematic _data directly to bypass kicad-sch-api methods
             if not hasattr(self.schematic, "_data"):

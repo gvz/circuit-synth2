@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import kicad_sch_api as ksa
 
 from .label_utils import calculate_hierarchical_label_justify
-from .sheet_interface import shared_net_names
+from .sheet_interface import globally_shared_net_names, shared_net_names
 from .synchronizer import APISynchronizer
 
 logger = logging.getLogger(__name__)
@@ -233,7 +233,7 @@ class HierarchicalSynchronizer:
                 f"{sheet_report.get('added', 0)} added, {sheet_report.get('modified', 0)} modified"
             )
 
-            if self._reconcile_sheet_pins(sheet, sheet_circuit, subcircuit_dict):
+            if self._reconcile_sheet_pins(sheet, sheet_circuit, subcircuit_dict, circuit):
                 sheet.synchronizer._save_schematic()
         else:
             logger.warning(f"No circuit found for sheet: {sheet.name}")
@@ -247,6 +247,7 @@ class HierarchicalSynchronizer:
         sheet: HierarchicalSheet,
         sheet_circuit: Any,
         subcircuit_dict: Dict[str, Any],
+        root_circuit: Any,
     ) -> bool:
         """
         Make each sheet symbol's pins (and the parent-side labels attached to
@@ -258,6 +259,11 @@ class HierarchicalSynchronizer:
         schematic = sheet.synchronizer.schematic
         child_instances = getattr(sheet_circuit, "child_instances", None) or []
         changed = False
+
+        all_circuits = list(
+            {id(c): c for c in [root_circuit, *subcircuit_dict.values()]}.values()
+        )
+        global_shared = globally_shared_net_names(all_circuits)
 
         for sheet_elem in list(schematic._data.get("sheets", [])):
             sub_name = Path(sheet_elem.get("filename", "")).stem
@@ -281,7 +287,9 @@ class HierarchicalSynchronizer:
                 changed = True
 
             for name in sorted(desired - present):
-                self._add_sheet_pin_with_label(schematic, sheet_elem, name)
+                self._add_sheet_pin_with_label(
+                    schematic, sheet_elem, name, sibling_shared=name in global_shared
+                )
                 logger.info(f"Added sheet pin '{name}' to {sub_name}")
                 changed = True
 
@@ -289,22 +297,43 @@ class HierarchicalSynchronizer:
 
     @staticmethod
     def _remove_pin_labels(schematic: Any, pin: Dict[str, Any]) -> None:
-        """Remove parent-side hierarchical labels attached to a sheet pin."""
+        """Remove parent-side hierarchical and sibling-join labels attached
+        to a sheet pin."""
         px, py = pin["position"]["x"], pin["position"]["y"]
-        for label in list(schematic.hierarchical_labels):
+
+        def _at_pin(label) -> bool:
             # Generated pins sit 1.27mm inside the edge, labels on the edge
-            if (
+            return (
                 label.text == pin["name"]
                 and abs(label.position.y - py) < 0.01
                 and abs(label.position.x - px) <= 1.28
-            ):
+            )
+
+        for label in list(schematic.hierarchical_labels):
+            if _at_pin(label):
                 schematic.remove_hierarchical_label(label.uuid)
+
+        for label in list(getattr(schematic, "labels", [])):
+            if _at_pin(label):
+                schematic.remove_label(label.uuid)
 
     @staticmethod
     def _add_sheet_pin_with_label(
-        schematic: Any, sheet_elem: Dict[str, Any], name: str
+        schematic: Any, sheet_elem: Dict[str, Any], name: str, sibling_shared: bool = False
     ) -> None:
-        """Append a right-edge sheet pin plus a parent-side hierarchical label."""
+        """
+        Append a right-edge sheet pin plus a parent-side hierarchical label.
+
+        A sheet pin only ever connects this sheet to its own direct parent;
+        it does not connect to a *sibling* sheet's same-named pin. When
+        ``sibling_shared`` is True (the net is also used by at least one
+        other circuit that isn't this sheet's own parent/child -- see
+        globally_shared_net_names()), also add a plain LOCAL label at the
+        same position: local labels of the same name connect to each other
+        anywhere on one page without a wire, which is what actually joins
+        this sheet's pin to a sibling sheet's pin, since both pins are drawn
+        on this same parent page.
+        """
         pitch = 2.54
         top = sheet_elem["position"]["y"]
         right = sheet_elem["position"]["x"] + sheet_elem["size"]["width"]
@@ -325,6 +354,9 @@ class HierarchicalSynchronizer:
         for label_dict in schematic._data.get("hierarchical_labels", []):
             if label_dict.get("uuid") == label_uuid:
                 label_dict["justify"] = justify
+
+        if sibling_shared:
+            schematic.add_label(text=name, position=(right, top + offset), rotation=0.0)
 
     def _find_circuit_for_sheet(
         self, sheet: HierarchicalSheet, main_circuit, subcircuit_dict: Dict[str, Any]
