@@ -1,0 +1,277 @@
+"""Tests for wire routing inside a local-wiring group (real KiCad symbol data)."""
+
+from dataclasses import replace
+
+import pytest
+from local_wiring_cases import (
+    GROUP_FIXTURES,
+    R,
+    adjacent_pins,
+    assert_wiring_is_electrically_sound,
+    bridge_across_hub,
+    divider,
+    ldo_decoupling,
+)
+
+from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
+from circuit_synth.kicad.sch_gen.local_wiring.geometry import pin_position
+from circuit_synth.kicad.sch_gen.local_wiring.groups import PinRef
+from circuit_synth.kicad.sch_gen.local_wiring.layout import Placed, translate
+from circuit_synth.kicad.sch_gen.local_wiring.wires import (
+    LabelAnchor,
+    Segment,
+    WiringResult,
+    body_rect,
+    route_group,
+)
+
+ALWAYS = lambda net: True  # noqa: E731
+NEVER = lambda net: False  # noqa: E731
+
+
+def endpoints(seg: Segment):
+    return [(seg.x1, seg.y1), (seg.x2, seg.y2)]
+
+
+def on_segment(pt, seg: Segment, interior: bool = False) -> bool:
+    x, y = pt
+    inside = (
+        min(seg.x1, seg.x2) - 1e-6 <= x <= max(seg.x1, seg.x2) + 1e-6
+        and min(seg.y1, seg.y2) - 1e-6 <= y <= max(seg.y1, seg.y2) + 1e-6
+    )
+    if not inside or not interior:
+        return inside
+    return all(abs(x - ex) + abs(y - ey) > 1e-6 for ex, ey in endpoints(seg))
+
+
+def pin_point(layout, lib, ref, number):
+    p = layout.placed[ref]
+    pin = next(q for q in lib[ref]["pins"] if q["number"] == number)
+    return pin_position(p.x, p.y, p.rotation, pin)
+
+
+def with_layout(layout, placed=None, demoted=None):
+    """Copy of ``layout`` with ``placed`` entries replaced and ``demoted`` added."""
+    new_placed = dict(layout.placed)
+    for ref, p in (placed or {}).items():
+        if p is None:
+            new_placed.pop(ref)
+        else:
+            new_placed[ref] = p
+    return replace(
+        layout, placed=new_placed, demoted=set(layout.demoted) | set(demoted or ())
+    )
+
+
+def test_divider_adj_net_fully_wired():
+    group, lib, nets, layout = divider()
+    result = route_group(layout, group, lib, nets, NEVER)
+    assert isinstance(result, WiringResult)
+    adj = [s for s in result.segments if s.net == "ADJ"]
+    assert len(adj) >= 2
+    assert {PinRef("U1", "1"), PinRef("R1", "2"), PinRef("R2", "1")} <= (
+        result.wired_pins
+    )
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_junction_where_branch_lands_mid_segment():
+    group, lib, nets, layout = divider()
+    # R1 vertical to the right of the hub: pin 2 at (10.16, 11.43), level with
+    # the middle of the U1.ADJ -> R2.1 stub that runs along x = 0.
+    moved = with_layout(layout, placed={"R1": Placed("R1", 10.16, 7.62, 0)})
+    assert pin_point(moved, lib, "R1", "2") == pytest.approx((10.16, 11.43))
+    result = route_group(moved, group, lib, nets, NEVER)
+    assert PinRef("R1", "2") in result.wired_pins
+    assert result.junctions == [pytest.approx((0.0, 11.43))]
+    for j in result.junctions:
+        inside = [s for s in result.segments if on_segment(j, s, interior=True)]
+        ends = [s for s in result.segments if j in map(tuple, endpoints(s))]
+        assert inside or len(ends) >= 3
+        assert {s.net for s in inside + ends} == {"ADJ"}
+    assert_wiring_is_electrically_sound(result, moved, lib, nets)
+
+
+@pytest.mark.parametrize("name", sorted(GROUP_FIXTURES))
+def test_segments_never_touch_foreign_pins(name):
+    group, lib, nets, layout = GROUP_FIXTURES[name]()
+    pin_net = {(p.ref, p.pin): n.name for n in nets for p in n.pins}
+    for needs in (ALWAYS, NEVER):
+        result = route_group(layout, group, lib, nets, needs)
+        for ref, p in layout.placed.items():
+            for pin in lib[ref]["pins"]:
+                pt = pin_position(p.x, p.y, p.rotation, pin)
+                net = pin_net.get((ref, pin["number"]))
+                for seg in result.segments:
+                    if on_segment(pt, seg):
+                        assert seg.net == net, (name, ref, pin["number"], seg)
+
+
+@pytest.mark.parametrize("name", sorted(GROUP_FIXTURES))
+@pytest.mark.parametrize("needs", [ALWAYS, NEVER], ids=["label", "internal"])
+def test_every_fixture_is_electrically_sound(name, needs):
+    group, lib, nets, layout = GROUP_FIXTURES[name]()
+    result = route_group(layout, group, lib, nets, needs)
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+@pytest.mark.parametrize("name", sorted(GROUP_FIXTURES))
+def test_label_anchor_when_net_needs_label(name):
+    group, lib, nets, layout = GROUP_FIXTURES[name]()
+    result = route_group(layout, group, lib, nets, ALWAYS)
+    wired_nets = {s.net for s in result.segments}
+    assert sorted(lab.net for lab in result.labels) == sorted(wired_nets)
+    for lab in result.labels:
+        assert isinstance(lab, LabelAnchor)
+        stub = [
+            s
+            for s in result.segments
+            if s.net == lab.net and (lab.x, lab.y) in map(tuple, endpoints(s))
+        ]
+        assert len(stub) == 1
+        assert abs(stub[0].x1 - stub[0].x2) + abs(stub[0].y1 - stub[0].y2) == (
+            pytest.approx(2.54)
+        )
+        # rotation points away from the wire the stub hangs off
+        dx = lab.x - (stub[0].x1 + stub[0].x2 - lab.x)
+        dy = lab.y - (stub[0].y1 + stub[0].y2 - lab.y)
+        expected = {(1, 0): 0, (0, -1): 90, (-1, 0): 180, (0, 1): 270}
+        key = (int(round(dx / 2.54)), int(round(dy / 2.54)))
+        assert lab.rotation == expected[key]
+
+
+@pytest.mark.parametrize("name", sorted(GROUP_FIXTURES))
+def test_no_label_anchor_for_internal_net(name):
+    group, lib, nets, layout = GROUP_FIXTURES[name]()
+    result = route_group(layout, group, lib, nets, NEVER)
+    assert result.labels == []
+
+
+def test_unwire_net_when_label_does_not_fit():
+    group, lib, nets, layout = divider()
+    lib = dict(lib)
+    # Two unconnected resistors lying across both sides of the VOUT wire's
+    # midpoint (11.43, 0); their bodies block either 2.54 mm label stub.
+    lib["X1"] = lib["X2"] = SymbolLibCache.get_symbol_data(R)
+    blocked = with_layout(
+        layout,
+        placed={
+            "X1": Placed("X1", 11.43, -2.54, 90),
+            "X2": Placed("X2", 11.43, 2.54, 90),
+        },
+    )
+    baseline = route_group(blocked, group, lib, nets, NEVER)
+    assert {PinRef("U1", "2"), PinRef("R1", "1")} <= baseline.wired_pins
+
+    result = route_group(blocked, group, lib, nets, ALWAYS)
+    assert not [s for s in result.segments if s.net == "VOUT"]
+    assert PinRef("U1", "2") not in result.wired_pins
+    assert PinRef("R1", "1") not in result.wired_pins
+    assert "VOUT" not in {lab.net for lab in result.labels}
+    assert {PinRef("U1", "1"), PinRef("R2", "1")} <= result.wired_pins
+    assert_wiring_is_electrically_sound(result, blocked, lib, nets)
+
+
+def test_unwired_group_pin_forces_label_on_wired_net():
+    """R9: a demoted satellite's pin is labelled, so its wired net needs a label."""
+    group, lib, nets, layout = divider()
+    no_r1 = with_layout(layout, placed={"R1": None}, demoted={"R1"})
+    result = route_group(no_r1, group, lib, nets, NEVER)
+    assert result.wired_pins == {PinRef("U1", "1"), PinRef("R2", "1")}
+    assert [lab.net for lab in result.labels] == ["ADJ"]
+    assert {s.net for s in result.segments} == {"ADJ"}
+    assert_wiring_is_electrically_sound(result, no_r1, lib, nets)
+
+
+def test_single_pin_net_produces_no_segments():
+    """R10: J1.2 is the only placed pin of SIG_2 (R2 demoted)."""
+    group, lib, nets, layout = adjacent_pins()
+    assert "R2" in layout.demoted
+    result = route_group(layout, group, lib, nets, ALWAYS)
+    assert PinRef("J1", "2") not in result.wired_pins
+    assert not [s for s in result.segments if s.net == "SIG_2"]
+    assert {PinRef("J1", "1"), PinRef("R1", "1")} <= result.wired_pins
+
+
+def test_power_nets_never_wired():
+    group, lib, nets, layout = ldo_decoupling()
+    result = route_group(layout, group, lib, nets, ALWAYS)
+    assert "GND" not in {s.net for s in result.segments}
+    assert PinRef("U1", "1") not in result.wired_pins
+    assert {s.net for s in result.segments} == {"VIN", "VOUT"}
+
+
+def test_bridge_second_pin_routed_to_hub():
+    group, lib, nets, layout = bridge_across_hub()
+    result = route_group(layout, group, lib, nets, NEVER)
+    assert result.wired_pins == {
+        PinRef("U1", "1"),
+        PinRef("C1", "2"),
+        PinRef("U1", "2"),
+        PinRef("C1", "1"),
+    }
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_translated_layout_translates_wiring():
+    group, lib, nets, layout = divider()
+    base = route_group(layout, group, lib, nets, ALWAYS)
+    moved = route_group(translate(layout, 25.4, 50.8), group, lib, nets, ALWAYS)
+    assert len(moved.segments) == len(base.segments)
+    for a, b in zip(moved.segments, base.segments):
+        assert a.net == b.net
+        assert (a.x1, a.y1, a.x2, a.y2) == pytest.approx(
+            (b.x1 + 25.4, b.y1 + 50.8, b.x2 + 25.4, b.y2 + 50.8)
+        )
+    assert moved.wired_pins == base.wired_pins
+    assert len(moved.labels) == len(base.labels)
+
+
+def test_body_rect_excludes_pin_endpoints():
+    lib = SymbolLibCache.get_symbol_data("Regulator_Linear:LM317_TO-220")
+    body = body_rect(lib, 0)
+    for pin in lib["pins"]:
+        x, y = pin_position(0, 0, 0, pin)
+        on_edge = x in (body.x1, body.x2) or y in (body.y1, body.y2)
+        assert body.contains(x, y) and on_edge
+
+
+def test_label_stub_uses_other_side_and_stays_in_bbox():
+    group, lib, nets, layout = divider()
+    # VOUT runs along y = 0; the first-choice stub (up, to y = -2.54) would
+    # leave this tightened bbox, so the stub goes down instead.
+    tight = replace(layout, bbox=replace(layout.bbox, y1=-1.27))
+    result = route_group(tight, group, lib, nets, ALWAYS)
+    vout = [lab for lab in result.labels if lab.net == "VOUT"]
+    assert [(v.x, v.y, v.rotation) for v in vout] == [(11.43, 2.54, 270.0)]
+    for seg in result.segments:
+        assert tight.bbox.contains(seg.x1, seg.y1)
+        assert tight.bbox.contains(seg.x2, seg.y2)
+    assert_wiring_is_electrically_sound(result, tight, lib, nets)
+
+
+@pytest.mark.parametrize("name", sorted(GROUP_FIXTURES))
+def test_random_placements_stay_electrically_sound(name):
+    """Scatter the satellites (overlaps allowed); wiring must never short or break."""
+    import random
+
+    group, lib, nets, layout = GROUP_FIXTURES[name]()
+    rng = random.Random(name)
+    for _ in range(40):
+        placed = {
+            ref: Placed(
+                ref,
+                rng.randint(-12, 12) * 2.54,
+                rng.randint(-12, 12) * 2.54,
+                rng.choice([0, 90, 180, 270]),
+            )
+            for ref in layout.placed
+            if ref != group.hub
+        }
+        scattered = with_layout(layout, placed=placed)
+        scattered = replace(
+            scattered, bbox=replace(layout.bbox, x1=-60, y1=-60, x2=60, y2=60)
+        )
+        for needs in (ALWAYS, NEVER):
+            result = route_group(scattered, group, lib, nets, needs)
+            assert_wiring_is_electrically_sound(result, scattered, lib, nets)

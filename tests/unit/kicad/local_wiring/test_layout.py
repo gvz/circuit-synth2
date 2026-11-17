@@ -3,8 +3,18 @@
 import itertools
 
 import pytest
+from local_wiring_cases import (
+    LM317,
+    N,
+    R,
+    adjacent_pins,
+    build,
+    divider,
+    ldo_power_rails,
+    lib_pin,
+    transistor_switch,
+)
 
-from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import (
     GRID,
     pin_outward,
@@ -13,84 +23,14 @@ from circuit_synth.kicad.sch_gen.local_wiring.geometry import (
 )
 from circuit_synth.kicad.sch_gen.local_wiring.groups import (
     Group,
-    NetInfo,
     PinRef,
-    infer_groups,
 )
 from circuit_synth.kicad.sch_gen.local_wiring.layout import (
     CLEARANCE,
     GroupLayout,
     collision_rect,
-    layout_group,
     translate,
 )
-
-R, C = "Device:R", "Device:C"
-LM317 = "Regulator_Linear:LM317_TO-220"
-AMS1117 = "Regulator_Linear:AMS1117-3.3"
-
-
-def N(name, *pins, power=False):
-    return NetInfo(name, power, tuple(PinRef(r, p) for r, p in pins))
-
-
-def build(symbols: dict[str, str], nets: list[NetInfo]):
-    """Return (group, lib, nets, layout) for the single group the nets form."""
-    lib = {ref: SymbolLibCache.get_symbol_data(sym) for ref, sym in symbols.items()}
-    counts = {ref: len({p["number"] for p in d["pins"]}) for ref, d in lib.items()}
-    groups, _ = infer_groups(counts, nets, set())
-    assert len(groups) == 1
-    return groups[0], lib, nets, layout_group(groups[0], lib, nets)
-
-
-def divider():
-    return build(
-        {"U1": LM317, "R1": R, "R2": R},
-        [
-            N("VOUT", ("U1", "2"), ("R1", "1")),
-            N("ADJ", ("U1", "1"), ("R1", "2"), ("R2", "1")),
-            N("GND", ("R2", "2"), power=True),
-        ],
-    )
-
-
-def transistor_switch():
-    return build(
-        {"Q1": "Device:Q_NPN", "R1": R, "R2": R},
-        [
-            N("CTRL", ("R1", "1")),
-            N("BASE", ("R1", "2"), ("Q1", "B")),
-            N("+5V", ("R2", "1"), power=True),
-            N("COLL", ("R2", "2"), ("Q1", "C")),
-            N("GND", ("Q1", "E"), power=True),
-        ],
-    )
-
-
-def adjacent_pins():
-    nets = []
-    for n in range(1, 5):
-        nets.append(N(f"SIG_{n}", ("J1", str(n)), (f"R{n}", "1")))
-        nets.append(N(f"OUT_{n}", (f"R{n}", "2")))
-    symbols = {"J1": "Connector_Generic:Conn_01x04"}
-    symbols.update({f"R{n}": R for n in range(1, 5)})
-    return build(symbols, nets)
-
-
-def ldo_power_rails():
-    """AMS1117 whose rails are all power nets, so both caps are power satellites."""
-    return build(
-        {"U1": AMS1117, "C1": C, "C2": C},
-        [
-            N("VIN", ("U1", "3"), ("C1", "1"), power=True),
-            N("VOUT", ("U1", "2"), ("C2", "1"), power=True),
-            N("GND", ("U1", "1"), ("C1", "2"), ("C2", "2"), power=True),
-        ],
-    )
-
-
-def lib_pin(lib_data, number):
-    return next(p for p in lib_data["pins"] if p["number"] == number)
 
 
 def placed_rects(group: Group, lib, nets, layout: GroupLayout):
