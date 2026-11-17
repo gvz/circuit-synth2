@@ -140,7 +140,9 @@ def infer_groups(
     chain_pool = sat_set - hub_contact
     for hub in hubs:
         cands_by_sat = signal_cands.get(hub, {})
-        order = sorted(cands_by_sat, key=lambda s: (len(cands_by_sat[s]), s))
+        order = sorted(
+            cands_by_sat, key=lambda s: (len({c[0] for c in cands_by_sat[s]}), s)
+        )
         taken: set[str] = set()
         members: list[Satellite] = []
         for sat in order:
@@ -161,7 +163,7 @@ def infer_groups(
         _extend_chains(group, ref_nets, chain_pool, assigned)
         groups.append(group)
 
-    ungrouped = set(pin_counts) - assigned - {g.hub for g in groups}
+    ungrouped = (set(pin_counts) - assigned - {g.hub for g in groups}) | excluded
     logger.info(
         "Inferred %d local-wiring groups, %d ungrouped", len(groups), len(ungrouped)
     )

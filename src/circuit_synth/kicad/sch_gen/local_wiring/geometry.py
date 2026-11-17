@@ -126,9 +126,7 @@ def symbol_rect(
     min_x, min_y, max_x, max_y = calc(
         lib_data, include_properties=False, pin_net_map=net_map
     )
-    corners = [
-        _rotate(x, -y, rotation) for x in (min_x, max_x) for y in (min_y, max_y)
-    ]
+    corners = [_rotate(x, -y, rotation) for x in (min_x, max_x) for y in (min_y, max_y)]
     xs = [c[0] for c in corners]
     ys = [c[1] for c in corners]
     rect = Rect(min(xs), min(ys), max(xs), max(ys))
