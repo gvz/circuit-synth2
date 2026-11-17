@@ -286,6 +286,7 @@ class SchematicWriter:
         reference_manager: IntegratedReferenceManager = None,
         draw_bounding_boxes: bool = False,
         uuid: str = None,
+        draw_wires: bool = False,
     ):
         """
         :param circuit: The Circuit object (subcircuit or top-level) to be written.
@@ -296,6 +297,7 @@ class SchematicWriter:
         :param hierarchical_path: List of UUIDs representing the full path from root
         :param reference_manager: Optional shared reference manager for global uniqueness
         :param uuid: Optional UUID for the schematic (if not provided, generates a new one)
+        :param draw_wires: Draw real wires inside small component groups instead of labels only
         """
         self.circuit = circuit
         self.all_subcircuits = circuit_dict
@@ -305,6 +307,7 @@ class SchematicWriter:
         self.project_name = project_name or circuit.name
         self.hierarchical_path = hierarchical_path or []
         self.draw_bounding_boxes = draw_bounding_boxes
+        self.draw_wires = draw_wires
 
         # Create KiCad API Schematic object using create() factory method
         self.schematic = Schematic.create(

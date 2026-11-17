@@ -668,6 +668,7 @@ class SchematicGenerator:
         placement_algorithm: str = "hierarchical",
         schematic_placement: str = "connection_aware",
         draw_bounding_boxes: bool = False,
+        draw_wires: bool = False,
         **pcb_kwargs,
     ):
         """
@@ -680,6 +681,7 @@ class SchematicGenerator:
             force_pcb_regenerate: If True, regenerate PCB from scratch (loses manual placement!)
             placement_algorithm: PCB placement algorithm to use (hierarchical, spiral)
             schematic_placement: Schematic placement algorithm - "sequential" or "connection_aware" (default: "sequential")
+            draw_wires: Draw real wires inside small component groups (new projects only)
             **pcb_kwargs: Additional keyword arguments passed to PCB generation
         """
         logger.debug(
@@ -812,6 +814,7 @@ class SchematicGenerator:
             hierarchical_path=hierarchical_path,  # Just root level path
             reference_manager=shared_ref_manager,  # Pass shared reference manager
             draw_bounding_boxes=draw_bounding_boxes,  # Pass bounding box flag
+            draw_wires=draw_wires,
             uuid=root_uuid,  # Pass the root UUID to ensure consistency
         )
         main_sch_expr = main_writer.generate_s_expr()
@@ -916,6 +919,7 @@ class SchematicGenerator:
                             hierarchical_path=hierarchical_path,
                             reference_manager=shared_ref_manager,
                             draw_bounding_boxes=draw_bounding_boxes,
+                            draw_wires=draw_wires,
                         )
                         sch_expr = writer.generate_s_expr()
                         sheet_uuids[c_name] = writer.uuid_top
