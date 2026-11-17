@@ -107,6 +107,7 @@ from circuit_synth.kicad.schematic.placement import PlacementEngine, PlacementSt
 from ...core.circuit import Circuit
 from .collision_manager import SHEET_MARGIN
 from .integrated_reference_manager import IntegratedReferenceManager
+from .local_wiring.geometry import pin_position
 
 # from .kicad_formatter import format_kicad_schematic  # Removed - using integrated formatter
 from .shape_drawer import arc_s_expr, circle_s_expr, polyline_s_expr, rectangle_s_expr
@@ -1414,9 +1415,6 @@ class SchematicWriter:
                     )
                     continue
 
-                # Calculate pin position
-                anchor_x = float(pin_dict.get("x", 0.0))
-                anchor_y = float(pin_dict.get("y", 0.0))
                 pin_angle = float(pin_dict.get("orientation", 0.0))
 
                 logger.debug(f"INITIAL LABEL: {actual_ref} pin {pin_identifier}")
@@ -1426,15 +1424,9 @@ class SchematicWriter:
                 )
                 logger.debug(f"  component rotation: {comp.rotation}°")
 
-                # Rotate coords by component rotation
-                r = math.radians(comp.rotation)
-                local_x = anchor_x
-                local_y = -anchor_y
-                rx = (local_x * math.cos(r)) - (local_y * math.sin(r))
-                ry = (local_x * math.sin(r)) + (local_y * math.cos(r))
-
-                global_x = comp.position.x + rx
-                global_y = comp.position.y + ry
+                global_x, global_y = pin_position(
+                    comp.position.x, comp.position.y, comp.rotation, pin_dict
+                )
 
                 # Calculate label angle (opposite to pin orientation for correct text direction)
                 # Pin orientation indicates direction pin points FROM component
