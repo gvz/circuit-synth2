@@ -104,6 +104,67 @@ def bridge_across_hub():
     )
 
 
+def two_hub_pins_one_net():
+    """One net on two hub pins, each with its own stub resistor (two islands)."""
+    return build(
+        {"J1": "Connector_Generic:Conn_01x08", "R1": R, "R2": R},
+        [
+            N("SIG", ("J1", "1"), ("J1", "8"), ("R1", "1"), ("R2", "1")),
+            N("A", ("R1", "2")),
+            N("B", ("R2", "2")),
+        ],
+    )
+
+
+def chain_reaches_hub():
+    """Chain link R1.2-R2.1 whose net also has hub pin U1.1 (hand-built group).
+
+    ``infer_groups`` never produces this (a chain member has no hub contact),
+    but the router must still join the third pin to the chain wire.
+    """
+    from circuit_synth.kicad.sch_gen.local_wiring.groups import Group, Satellite
+
+    symbols = {"U1": LM317, "R1": R, "R2": R}
+    nets = [
+        N("VOUT", ("U1", "2"), ("R1", "1")),
+        N("MID", ("R1", "2"), ("R2", "1"), ("U1", "1")),
+        N("END", ("R2", "2")),
+    ]
+    lib = {ref: SymbolLibCache.get_symbol_data(sym) for ref, sym in symbols.items()}
+    group = Group(
+        "U1",
+        [
+            Satellite("R1", "stub", "1", PinRef("U1", "2"), "VOUT"),
+            Satellite("R2", "chain", "1", PinRef("R1", "2"), "MID"),
+        ],
+    )
+    return group, lib, nets, layout_group(group, lib, nets)
+
+
+def series_loop():
+    """Two stubs whose free pins share a net: U1.2-R1-[LOOP]-R2-U1.1."""
+    return build(
+        {"U1": LM317, "R1": R, "R2": R},
+        [
+            N("VOUT", ("U1", "2"), ("R1", "1")),
+            N("LOOP", ("R1", "2"), ("R2", "1")),
+            N("ADJ", ("U1", "1"), ("R2", "2")),
+        ],
+    )
+
+
+def skip_unconnected_hub_pin():
+    """J1.1 and J1.3 share a net; J1.2 between them has no net at all."""
+    return build(
+        {"J1": "Connector_Generic:Conn_01x04", "R1": R},
+        [
+            N("SIG", ("J1", "1"), ("J1", "3"), ("R1", "1")),
+            N("X", ("R1", "2")),
+            N("Y", ("J1", "4")),
+        ],
+    )
+
+
 def lib_pin(lib_data, number):
     """Return the library pin dict with this number."""
     return next(p for p in lib_data["pins"] if p["number"] == number)
@@ -115,6 +176,10 @@ GROUP_FIXTURES = {
     "divider_feedback": divider,
     "adjacent_pins": adjacent_pins,
     "bridge_across_hub": bridge_across_hub,
+    "two_hub_pins_one_net": two_hub_pins_one_net,
+    "chain_reaches_hub": chain_reaches_hub,
+    "series_loop": series_loop,
+    "skip_unconnected_hub_pin": skip_unconnected_hub_pin,
 }
 
 _EPS = 1e-6
@@ -245,6 +310,12 @@ def assert_wiring_is_electrically_sound(result, layout, lib, nets) -> None:
         assert len(members) >= 2, f"net {net} has a single wired pin"
         roots = {find(("p", p)) for p in members}
         assert len(roots) == 1, f"net {net} wired pins not all connected: {members}"
+    for i, s in enumerate(segs):
+        members = by_net.get(s.net, [])
+        assert members, f"{s} belongs to a net with no wired pins"
+        assert find(("s", i)) == find(
+            ("p", members[0])
+        ), f"{s} is not connected to the wired pins of {s.net}"
     for lab in result.labels:
         members = by_net.get(lab.net, [])
         assert members, f"label {lab} on a net with no wired pins"

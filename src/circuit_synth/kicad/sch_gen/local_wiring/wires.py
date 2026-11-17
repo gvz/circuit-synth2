@@ -235,7 +235,8 @@ class _Router:
             if contact[0] == "overlap":
                 return f"overlaps wire {other}"
             point = contact[1]
-            assert point is not None
+            if point is None:
+                return f"unclassified contact with {other}"
             if not any(_same(point, q) for q in allowed):
                 return f"touches own wire {other} at {point}"
         return None
@@ -272,47 +273,138 @@ def _nearest_on(p: Point, seg: Segment) -> Point:
     return _pt(x, y)
 
 
-def _route_net(router: _Router, net: NetInfo, candidates: List[PinRef]) -> None:
-    """Connect the net's unwired candidate pins to its wiring (step 2).
+Island = Tuple[List[PinRef], List[int]]  # pins, indices into router.segments
 
-    ``candidates`` are ordered hub pins first by pin number; with no wiring
-    yet, a pin is routed to the first other unwired candidate it can reach.
+
+def _islands(router: "_Router", net: str, pins: List[PinRef]) -> List[Island]:
+    """Split a net's wiring into the pieces KiCad would see as connected.
+
+    Wires join where they share an end or where one's end lies inside the
+    other (``_junctions`` puts a junction there). A pin joins a wire that ends
+    on it. Crossing interiors do not join. A pin with no wire is an island of
+    its own. Islands are ordered by their first pin in ``pins``; wire-only
+    islands (no pin) come last.
     """
-    progress = True
-    while progress:
-        progress = False
-        pending = [c for c in candidates if c not in router.wired]
-        if not pending:
-            return
-        tree = [s for s in router.segments if s.net == net.name]
-        for pin in pending:
-            if pin in router.wired:
-                continue
-            p = router.pin_point[pin]
-            if tree:
-                targets = sorted(
-                    {_nearest_on(p, s) for s in tree},
-                    key=lambda q: (abs(q[0] - p[0]) + abs(q[1] - p[1]), q),
-                )
-                target_pins: List[Optional[PinRef]] = [None] * len(targets)
-            else:
-                others = [r for r in candidates if r != pin and r not in router.wired]
-                targets = [router.pin_point[r] for r in others]
-                target_pins = list(others)
-            for q, q_pin in zip(targets, target_pins):
-                if any(router.try_path(path, net.name) for path in _paths(p, q)):
-                    router.wired.add(pin)
-                    if q_pin is not None:
-                        router.wired.add(q_pin)
-                    progress = True
-                    break
-            if progress:
-                break  # recompute the tree and pending list
-        if not progress:
-            for pin in pending:
-                logger.debug(
-                    "Pin %s/%s on %s left to a label", pin.ref, pin.pin, net.name
-                )
+    idx = [i for i, seg in enumerate(router.segments) if seg.net == net]
+    parent: Dict[object, object] = {}
+
+    def find(k: object) -> object:
+        parent.setdefault(k, k)
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    def union(a: object, b: object) -> None:
+        parent[find(a)] = find(b)
+
+    for n, i in enumerate(idx):
+        a = router.segments[i]
+        find(("s", i))
+        for j in idx[n + 1 :]:
+            b = router.segments[j]
+            if (
+                any(_same(e, f) for e in _ends(a) for f in _ends(b))
+                or any(_interior(e, b) for e in _ends(a))
+                or any(_interior(e, a) for e in _ends(b))
+            ):
+                union(("s", i), ("s", j))
+    for pin in pins:
+        point = router.pin_point[pin]
+        find(("p", pin))
+        for i in idx:
+            if any(_same(point, e) for e in _ends(router.segments[i])):
+                union(("p", pin), ("s", i))
+    by_root: Dict[object, Island] = {}
+    for pin in pins:
+        by_root.setdefault(find(("p", pin)), ([], []))[0].append(pin)
+    for i in idx:
+        by_root.setdefault(find(("s", i)), ([], []))[1].append(i)
+    rank = {pin: n for n, pin in enumerate(pins)}
+    return sorted(
+        by_root.values(),
+        key=lambda isl: rank[isl[0][0]] if isl[0] else len(pins),
+    )
+
+
+def _largest(islands: List[Island]) -> Island:
+    """The island with the most pins, preferring wired ones, then the earliest."""
+    return max(
+        islands, key=lambda isl: (len(isl[0]), bool(isl[1]), -islands.index(isl))
+    )
+
+
+def _main_island(islands: List[Island]) -> Optional[Island]:
+    """The largest island, if it is wired and joins at least two pins."""
+    if not islands:
+        return None
+    main = _largest(islands)
+    return main if main[1] and len(main[0]) >= 2 else None
+
+
+def _join(router: "_Router", net: str, island: Island, main: Island) -> bool:
+    """Route one wire path from a pin of ``island`` onto ``main``."""
+    main_segs = [router.segments[i] for i in main[1]]
+    for pin in island[0]:
+        p = router.pin_point[pin]
+        if main_segs:
+            points = {_nearest_on(p, seg) for seg in main_segs}
+            points.update(e for seg in main_segs for e in _ends(seg))
+        else:
+            points = {router.pin_point[q] for q in main[0]}
+        targets = sorted(points, key=lambda q: (abs(q[0] - p[0]) + abs(q[1] - p[1]), q))
+        for q in targets:
+            if any(router.try_path(path, net) for path in _paths(p, q)):
+                return True
+    return False
+
+
+def _settle(router: "_Router", net: str, pins: List[PinRef]) -> None:
+    """Keep only the net's main island; its pins are the net's wired pins.
+
+    This enforces the invariant the writer relies on: every wire of the net
+    and every pin in ``wired_pins`` of the net form one connected piece with
+    at least two pins. Wires of any other island are removed and their pins
+    left to labels.
+    """
+    islands = _islands(router, net, pins)
+    main = _main_island(islands)
+    drop: Set[int] = set()
+    for isl in islands:
+        if isl is not main and isl[1]:
+            logger.debug("Dropping unjoined wiring of %s at pins %s", net, isl[0])
+            drop.update(isl[1])
+    if main is None:
+        drop.update(i for isl in islands for i in isl[1])
+    router.segments = [s for i, s in enumerate(router.segments) if i not in drop]
+    router.wired = {p for p in router.wired if router.pin_net[p] != net}
+    if main is not None:
+        router.wired.update(main[0])
+
+
+def _route_net(router: "_Router", net: NetInfo, candidates: List[PinRef]) -> None:
+    """Join every island of the net's wiring into one (step 2).
+
+    ``candidates`` are the net's placed pins, hub pins first by pin number.
+    Step 1 may leave several islands (for example two stubs on two hub pins
+    of the same net) and unwired pins are islands of their own. The largest
+    island is the main one; each other island is routed onto it from one of
+    its pins, until no further island can be joined. Islands that stay
+    separate lose their wires, so their pins fall back to labels.
+    """
+    while True:
+        islands = _islands(router, net.name, candidates)
+        if len(islands) < 2:
+            break
+        main = _largest(islands)
+        if not any(
+            _join(router, net.name, isl, main) for isl in islands if isl is not main
+        ):
+            break
+    _settle(router, net.name, candidates)
+    for pin in candidates:
+        if pin not in router.wired:
+            logger.debug("Pin %s/%s on %s left to a label", pin.ref, pin.pin, net.name)
 
 
 def _place_label(router: _Router, net: str) -> Optional[Tuple[Segment, LabelAnchor]]:
@@ -399,7 +491,8 @@ def route_group(
         if len(_paths(a, b)) == 1 and router.try_path([a, b], sat.net):
             router.wired.update((own, anchor))
 
-    # 2. remaining pins of each signal net join the net's wiring
+    # 2. remaining pins and separate islands of each signal net are joined
+    net_pins: Dict[str, List[PinRef]] = {}
     for net in nets:
         if net.is_power:
             continue
@@ -408,9 +501,8 @@ def route_group(
             for k in (placed_pin(p.ref, p.pin) for p in net.pins)
             if k is not None and router.pin_net[k] == net.name
         ]
-        if len(cands) < 2:
-            continue
         cands.sort(key=lambda k: (k.ref != group.hub, k.ref, pin_sort_key(k.pin)))
+        net_pins[net.name] = cands
         _route_net(router, net, cands)
 
     # 3. one label per wired net that needs one
@@ -430,6 +522,20 @@ def route_group(
         stub, anchor = found
         router.segments.append(stub)
         labels.append(anchor)
+
+    # invariant: each wired net is one island holding exactly its wired pins
+    for name, pins in net_pins.items():
+        wired = [p for p in pins if p in router.wired]
+        islands = [i for i in _islands(router, name, pins) if i[1]]
+        if not islands:
+            continue
+        if len(islands) != 1 or sorted(islands[0][0], key=pins.index) != wired:
+            logger.error(
+                "Wiring of %s is not one connected piece; net left unwired", name
+            )
+            router.segments = [s for s in router.segments if s.net != name]
+            router.wired = {p for p in router.wired if router.pin_net[p] != name}
+            labels = [lab for lab in labels if lab.net != name]
 
     junctions = _junctions(router.segments, set(router.pin_point.values()))
     logger.debug(

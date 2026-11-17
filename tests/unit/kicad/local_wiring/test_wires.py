@@ -11,6 +11,7 @@ from local_wiring_cases import (
     bridge_across_hub,
     divider,
     ldo_decoupling,
+    two_hub_pins_one_net,
 )
 
 from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
@@ -275,3 +276,32 @@ def test_random_placements_stay_electrically_sound(name):
         for needs in (ALWAYS, NEVER):
             result = route_group(scattered, group, lib, nets, needs)
             assert_wiring_is_electrically_sound(result, scattered, lib, nets)
+
+
+def test_two_islands_on_one_net_are_joined():
+    """Stubs on J1.1 and J1.8 (both SIG) start as separate wires; they get joined."""
+    group, lib, nets, layout = two_hub_pins_one_net()
+    assert layout.demoted == set()
+    result = route_group(layout, group, lib, nets, NEVER)
+    sig = {PinRef("J1", "1"), PinRef("J1", "8"), PinRef("R1", "1"), PinRef("R2", "1")}
+    assert result.wired_pins == sig
+    assert len([s for s in result.segments if s.net == "SIG"]) > 2
+    assert result.labels == []
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_unjoinable_island_is_unwired_and_net_labelled():
+    """A wall of unconnected resistors separates the two SIG stubs."""
+    group, lib, nets, layout = two_hub_pins_one_net()
+    lib = dict(lib)
+    wall = {}
+    for n in range(8):
+        ref = f"X{n}"
+        lib[ref] = SymbolLibCache.get_symbol_data(R)
+        wall[ref] = Placed(ref, -8.89 - 7.62 * n, 1.27, 90)
+    walled = with_layout(layout, placed=wall)
+    result = route_group(walled, group, lib, nets, NEVER)
+    assert result.wired_pins == {PinRef("J1", "1"), PinRef("R1", "1")}
+    # R9: J1.8 and R2.1 fall back to labels, so the wired island needs one too
+    assert [lab.net for lab in result.labels] == ["SIG"]
+    assert_wiring_is_electrically_sound(result, walled, lib, nets)
