@@ -142,16 +142,21 @@ def test_excluded_ref_absent_from_pin_counts_is_ungrouped():
 
 
 def test_ungrouped_stub_candidate_is_not_chained():
-    counts = {"U1": 3, "R1": 2, "R2": 2, "R3": 2}
+    counts = {"U1": 3, "R1": 2, "R2": 2}
     nets = [
         N("ADJ", ("U1", "1"), ("R1", "1"), ("R2", "1")),
-        N("A", ("R1", "2")),
-        N("B", ("R2", "2"), ("R3", "1")),
-        N("C", ("R3", "2")),
+        N("A", ("R1", "2"), ("R2", "2")),
     ]
     groups, ungrouped = infer_groups(counts, nets, set())
     assert groups == [Group("U1", [Satellite("R1", "stub", "1", P("U1", "1"), "ADJ")])]
-    assert ungrouped == {"R2", "R3"}
+    assert ungrouped == {"R2"}
+
+
+def test_unknown_refs_are_reported_ungrouped():
+    nets = [N("X", ("U1", "1"), ("Z1", "1"), ("Z2", "1"))]
+    groups, ungrouped = infer_groups({"U1": 1}, nets, {"Z2"})
+    assert groups == []
+    assert ungrouped == {"U1", "Z1", "Z2"}
 
 
 def test_two_children_on_one_free_pin_only_first_chained():

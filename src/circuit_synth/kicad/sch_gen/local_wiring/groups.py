@@ -163,7 +163,8 @@ def infer_groups(
         _extend_chains(group, ref_nets, chain_pool, assigned)
         groups.append(group)
 
-    ungrouped = (set(pin_counts) - assigned - {g.hub for g in groups}) | excluded
+    known = set(pin_counts) | excluded | {p.ref for n in nets for p in n.pins}
+    ungrouped = known - assigned - {g.hub for g in groups}
     logger.info(
         "Inferred %d local-wiring groups, %d ungrouped", len(groups), len(ungrouped)
     )
