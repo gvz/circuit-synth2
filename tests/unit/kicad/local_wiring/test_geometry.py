@@ -61,3 +61,24 @@ def test_symbol_rect_contains_pin_endpoints(symbol, rot):
         px, py = pin_position(0, 0, rot, pin)
         assert rect.x1 - 0.01 <= px <= rect.x2 + 0.01
         assert rect.y1 - 0.01 <= py <= rect.y2 + 0.01
+
+
+@pytest.mark.parametrize("rot", [0, 90, 180, 270])
+@pytest.mark.parametrize(
+    "symbol", ["Device:R", "Device:Q_NPN", "Regulator_Linear:AMS1117-3.3"]
+)
+def test_symbol_rect_with_properties_contains_body_rect(symbol, rot):
+    lib_data = SymbolLibCache.get_symbol_data(symbol)
+    body = symbol_rect(lib_data, rot, {}, include_properties=False)
+    full = symbol_rect(lib_data, rot, {}, include_properties=True)
+    assert full.union(body) == full
+
+
+@pytest.mark.parametrize("symbol", ["Device:R", "Regulator_Linear:AMS1117-3.3"])
+def test_symbol_rect_property_margins_reference_above_value_below(symbol):
+    lib_data = SymbolLibCache.get_symbol_data(symbol)
+    body = symbol_rect(lib_data, 0, {}, include_properties=False)
+    full = symbol_rect(lib_data, 0, {}, include_properties=True)
+    above = body.y1 - full.y1  # smaller schematic y: Reference side
+    below = full.y2 - body.y2  # Value/Footprint side
+    assert above > 0 and below > above

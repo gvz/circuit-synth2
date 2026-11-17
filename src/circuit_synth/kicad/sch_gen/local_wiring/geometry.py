@@ -105,21 +105,46 @@ def symbol_rect(
 ) -> Rect:
     """Return a symbol's bounding box relative to its origin, in schematic coords.
 
-    ``calculate_bounding_box`` returns raw library coordinates (y-up). The box
-    is flipped to y-down and rotated with the same math as ``pin_position``.
+    ``calculate_bounding_box`` returns raw library coordinates (y-up). The body
+    box (computed with properties off) is flipped to y-down and rotated with the
+    same math as ``pin_position``.
+
+    With ``include_properties`` the property-text margins are added in schematic
+    coordinates after rotation: the Reference margin above (smaller y) and the
+    Value/Footprint margin below (larger y), plus a horizontal extension centered
+    on the body. The generator places property text horizontally above/below the
+    symbol regardless of symbol rotation, so these margins do not rotate. Margin
+    sizes are taken from the difference between the calculator's results with
+    properties on and off, so they stay in sync with the calculator.
     """
     from circuit_synth.kicad.sch_gen.symbol_geometry import (
         SymbolBoundingBoxCalculator,
     )
 
-    min_x, min_y, max_x, max_y = SymbolBoundingBoxCalculator.calculate_bounding_box(
-        lib_data,
-        include_properties=include_properties,
-        pin_net_map=pin_net_map or {},
+    calc = SymbolBoundingBoxCalculator.calculate_bounding_box
+    net_map = pin_net_map or {}
+    min_x, min_y, max_x, max_y = calc(
+        lib_data, include_properties=False, pin_net_map=net_map
     )
     corners = [
         _rotate(x, -y, rotation) for x in (min_x, max_x) for y in (min_y, max_y)
     ]
     xs = [c[0] for c in corners]
     ys = [c[1] for c in corners]
-    return Rect(min(xs), min(ys), max(xs), max(ys))
+    rect = Rect(min(xs), min(ys), max(xs), max(ys))
+    if not include_properties:
+        return rect
+
+    on_min_x, on_min_y, on_max_x, on_max_y = calc(
+        lib_data, include_properties=True, pin_net_map=net_map
+    )
+    above = min_y - on_min_y  # calculator extends min_y for the Reference label
+    below = on_max_y - max_y  # and max_y for Value/Footprint labels
+    cx = rect.center[0]
+    half_w = max(on_max_x - on_min_x, 0.0) / 2
+    return Rect(
+        min(rect.x1, cx - half_w),
+        rect.y1 - above,
+        max(rect.x2, cx + half_w),
+        rect.y2 + below,
+    )
