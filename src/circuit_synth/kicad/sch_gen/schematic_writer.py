@@ -854,6 +854,28 @@ class SchematicWriter:
             # (same method used to draw the bbox rectangles)
             component_bboxes = []
 
+            # Index every net connection by component ref once, so each
+            # component's bounding box can be sized for its *actual*
+            # attached net-label text -- without this, every pin falls
+            # into calculate_bounding_box()'s "no net match" fallback
+            # (a fixed 3-character placeholder) regardless of the real net
+            # name's length, so any component touching a long net name
+            # (routine for rail/signal names in a real board, e.g.
+            # "lan9645_vdd_ah_3v3_sw") gets placed with far too little
+            # room and visually overlaps its neighbor once the real label
+            # is drawn later.
+            connections_by_ref: dict = {}
+            circuit_nets_for_sizing = (
+                self.circuit.nets.values()
+                if isinstance(self.circuit.nets, dict)
+                else self.circuit.nets
+            )
+            for net in circuit_nets_for_sizing:
+                for comp_ref, pin_identifier in net.connections:
+                    connections_by_ref.setdefault(comp_ref, []).append(
+                        (pin_identifier, net.name)
+                    )
+
             # Add components individually (multi-unit components will be placed side-by-side)
             # Create unique placement keys for multi-unit components
             placement_key_map = {}  # Maps unique placement key -> component
@@ -880,9 +902,18 @@ class SchematicWriter:
                         file=sys.stderr,
                         flush=True,
                     )
+                    pin_net_map = {}
+                    for pin_identifier, net_name in connections_by_ref.get(
+                        comp.reference, []
+                    ):
+                        pin_dict = find_pin_by_identifier(
+                            lib_data["pins"], pin_identifier
+                        )
+                        if pin_dict:
+                            pin_net_map[str(pin_dict.get("number", ""))] = net_name
                     min_x, min_y, max_x, max_y = (
                         SymbolBoundingBoxCalculator.calculate_bounding_box(
-                            lib_data, include_properties=True
+                            lib_data, include_properties=True, pin_net_map=pin_net_map
                         )
                     )
                     width = max_x - min_x
