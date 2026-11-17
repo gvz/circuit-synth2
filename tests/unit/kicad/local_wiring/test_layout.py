@@ -18,6 +18,7 @@ from circuit_synth.kicad.sch_gen.local_wiring.groups import (
     infer_groups,
 )
 from circuit_synth.kicad.sch_gen.local_wiring.layout import (
+    CLEARANCE,
     GroupLayout,
     collision_rect,
     layout_group,
@@ -94,7 +95,9 @@ def lib_pin(lib_data, number):
 
 def placed_rects(group: Group, lib, nets, layout: GroupLayout):
     return {
-        ref: collision_rect(group, lib, nets, ref, p.rotation).translated(p.x, p.y)
+        ref: collision_rect(
+            group, lib, nets, ref, p.rotation, placed=layout.placed
+        ).translated(p.x, p.y)
         for ref, p in layout.placed.items()
     }
 
@@ -120,7 +123,7 @@ def test_adjacent_pins_never_overlap():
     group, lib, nets, layout = adjacent_pins()
     rects = placed_rects(group, lib, nets, layout)
     for (a, ra), (b, rb) in itertools.combinations(rects.items(), 2):
-        assert not ra.intersects(rb), f"{a} overlaps {b}"
+        assert not ra.intersects(rb, CLEARANCE), f"{a} overlaps {b}"
     refs = {f"R{n}" for n in range(1, 5)}
     assert (set(layout.placed) - {"J1"}) | layout.demoted == refs
     assert not (set(layout.placed) & layout.demoted)
@@ -195,3 +198,25 @@ def test_chain_continues_in_line_from_free_pin():
     assert pin_outward(r2.rotation, own) == (-ox, -oy)
     assert (sx - fx) * oy - (sy - fy) * ox == pytest.approx(0)
     assert (sx - fx) * ox + (sy - fy) * oy > 0
+
+
+def test_validate_demotes_latest_colliding_and_orphaned_chain():
+    from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect
+    from circuit_synth.kicad.sch_gen.local_wiring.groups import Satellite
+    from circuit_synth.kicad.sch_gen.local_wiring.layout import Placed, _validate
+
+    order = [
+        Satellite("A", "stub", "1", PinRef("H", "1"), "N1"),
+        Satellite("B", "stub", "1", PinRef("H", "2"), "N2"),
+        Satellite("C", "chain", "1", PinRef("B", "2"), "N3"),
+    ]
+    placed = {r: Placed(r, 0, 0, 0) for r in ("H", "A", "B", "C")}
+    boxes = {"H": Rect(0, 0, 1, 1), "A": Rect(0, 0, 1, 1), "B": Rect(0, 0, 1, 1)}
+    boxes["C"] = Rect(50, 50, 51, 51)
+    demoted: set = set()
+    _validate(placed, order, demoted, lambda w: {r: boxes[r] for r in placed})
+    # B (latest colliding) goes first and takes its chain child C with it,
+    # then A still collides with the hub and is removed; the hub stays.
+    assert set(placed) == {"H"}
+    assert demoted == {"A", "B", "C"}
+    assert order == []

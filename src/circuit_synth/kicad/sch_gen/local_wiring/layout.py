@@ -14,10 +14,11 @@ extent will sit there). Property text (Reference/Value) is not part of the
 collision rectangles; it is part of the group's ``bbox``.
 """
 
+import itertools
 import logging
 import math
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Collection, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from .geometry import GRID, Rect, pin_outward, pin_position, snap, symbol_rect
 from .groups import Group, NetInfo, Satellite
@@ -99,11 +100,13 @@ def collision_rect(
     ref: str,
     rotation: int,
     include_properties: bool = False,
+    placed: Optional[Collection[str]] = None,
 ) -> Rect:
     """Return the rectangle used to keep ``ref`` clear of other members.
 
     Relative to the member's origin. Pins wired within ``group`` get no label
-    extent; other connected pins are sized with their net name.
+    extent; other connected pins are sized with their net name. Only
+    satellites in ``placed`` count as wired (all satellites when ``None``).
 
     Args:
         group: The group ``ref`` belongs to.
@@ -112,10 +115,12 @@ def collision_rect(
         ref: Member reference.
         rotation: Member rotation in degrees.
         include_properties: Add Reference/Value text margins.
+        placed: References of placed members (e.g. ``GroupLayout.placed``).
     """
-    net_map = _pin_net_map(
-        ref, lib[ref], _pin_nets(nets), _wired_pins(group.satellites)
-    )
+    sats = group.satellites
+    if placed is not None:
+        sats = [s for s in sats if s.ref in placed]
+    net_map = _pin_net_map(ref, lib[ref], _pin_nets(nets), _wired_pins(sats))
     return symbol_rect(lib[ref], rotation, net_map, include_properties)
 
 
@@ -125,6 +130,41 @@ def _facing_rotation(own_pin: dict, toward: Tuple[int, int]) -> Optional[int]:
         if pin_outward(rot, own_pin) == toward:
             return rot
     return None
+
+
+def _validate(
+    placed: Dict[str, Placed],
+    order: List[Satellite],
+    demoted: Set[str],
+    rects_for: Callable[[Set[Tuple[str, str]]], Dict[str, Rect]],
+) -> None:
+    """Demote members until no two placed rects collide under the final wiring.
+
+    Each pass removes the most recently placed satellite involved in a
+    collision (the hub is never removed) plus any chain members left without
+    an anchor, so the loop terminates and is deterministic. Placement already
+    accounts for unplaced satellites' labels, so this is a safety net.
+    """
+    while True:
+        rects = rects_for(_wired_pins(order))
+        rank = {s.ref: i for i, s in enumerate(order)}
+        colliding = {
+            max(a, b, key=lambda r: rank.get(r, -1))
+            for a, b in itertools.combinations(sorted(rects), 2)
+            if rects[a].intersects(rects[b], CLEARANCE)
+        }
+        if not colliding:
+            return
+        victim = max(colliding, key=lambda r: rank[r])
+        logger.warning("Satellite %s overlaps after final wiring; demoted", victim)
+        drop = {victim}
+        for sat in order[rank[victim] + 1 :]:
+            if sat.kind != "power" and sat.anchor.ref in drop:
+                drop.add(sat.ref)
+        order[:] = [s for s in order if s.ref not in drop]
+        for ref in drop:
+            del placed[ref]
+        demoted.update(drop)
 
 
 def layout_group(
@@ -141,11 +181,12 @@ def layout_group(
         The layout; satellites that could not be placed are in ``demoted``.
     """
     pin_nets = _pin_nets(nets)
-    wired = _wired_pins(group.satellites)
-    rect_cache: Dict[Tuple[str, int], Rect] = {}
+    rect_cache: Dict[Tuple[str, int, FrozenSet[str]], Rect] = {}
 
-    def rect(ref: str, rotation: int) -> Rect:
-        key = (ref, rotation)
+    def rect(ref: str, rotation: int, wired: Set[Tuple[str, str]]) -> Rect:
+        """Collision rect of ``ref`` (at its origin) for a given wired set."""
+        own = frozenset(pin for r, pin in wired if r == ref)
+        key = (ref, rotation, own)
         if key not in rect_cache:
             net_map = _pin_net_map(ref, lib[ref], pin_nets, wired)
             rect_cache[key] = symbol_rect(lib[ref], rotation, net_map, False)
@@ -153,34 +194,47 @@ def layout_group(
 
     hub = group.hub
     placed: Dict[str, Placed] = {hub: Placed(hub, 0.0, 0.0, 0)}
-    rects: Dict[str, Rect] = {hub: rect(hub, 0)}
+    order: List[Satellite] = []  # placed satellites in placement order
     demoted: Set[str] = set()
-    hub_full = symbol_rect(
-        lib[hub], 0, _pin_net_map(hub, lib[hub], pin_nets, wired), True
-    )
     power_index = 0
     power_y: Optional[float] = None  # shared origin y of the power row
 
-    def free(candidate: Rect) -> bool:
-        return not any(candidate.intersects(r, CLEARANCE) for r in rects.values())
+    def placed_rects(wired: Set[Tuple[str, str]]) -> Dict[str, Rect]:
+        return {
+            ref: rect(ref, p.rotation, wired).translated(p.x, p.y)
+            for ref, p in placed.items()
+        }
+
+    def free(candidate: Rect, wired: Set[Tuple[str, str]]) -> bool:
+        # Only placed satellites count as wired, so a pin whose satellite is
+        # not (yet) placed keeps its label; rects only shrink as wires are
+        # added, which keeps earlier checks valid.
+        others = placed_rects(wired).values()
+        return not any(candidate.intersects(r, CLEARANCE) for r in others)
 
     for sat in group.satellites:
         if sat.kind == "power":
+            wired = _wired_pins(order)
             if power_y is None:
-                top = max(hub_full.y2, *(r.y2 for r in rects.values()))
-                top += POWER_ROW_GAP
+                hub_net_map = _pin_net_map(hub, lib[hub], pin_nets, wired)
+                hub_full = symbol_rect(lib[hub], 0, hub_net_map, True)
+                current = placed_rects(wired).values()
+                top = max(hub_full.y2, *(r.y2 for r in current)) + POWER_ROW_GAP
                 lowest = min(
-                    rect(s.ref, 0).y1 for s in group.satellites if s.kind == "power"
+                    rect(s.ref, 0, wired).y1
+                    for s in group.satellites
+                    if s.kind == "power"
                 )
                 # round up so no top edge rises above the row line
                 power_y = snap(math.ceil(round((top - lowest) / GRID, 6)) * GRID)
-            local = rect(sat.ref, 0)
-            x = snap(hub_full.x1 - local.x1 + power_index * POWER_PITCH)
+                row_x = hub_full.x1
+            local = rect(sat.ref, 0, wired)
+            x = snap(row_x - local.x1 + power_index * POWER_PITCH)
             y = power_y
             power_index += 1
-            if free(local.translated(x, y)):
+            if free(local.translated(x, y), wired):
                 placed[sat.ref] = Placed(sat.ref, x, y, 0)
-                rects[sat.ref] = local.translated(x, y)
+                order.append(sat)
             else:
                 logger.debug("Power satellite %s collides; demoted", sat.ref)
                 demoted.add(sat.ref)
@@ -200,20 +254,22 @@ def layout_group(
             logger.debug("No rotation faces %s toward its anchor; demoted", sat.ref)
             demoted.add(sat.ref)
             continue
+        wired = _wired_pins(order + [sat])
         px, py = pin_position(0.0, 0.0, rot, own_pin)
         for stub in STUB_LENGTHS:
             x = snap(ax + ox * stub - px)
             y = snap(ay + oy * stub - py)
-            candidate = rect(sat.ref, rot).translated(x, y)
-            if free(candidate):
+            if free(rect(sat.ref, rot, wired).translated(x, y), wired):
                 placed[sat.ref] = Placed(sat.ref, x, y, rot)
-                rects[sat.ref] = candidate
+                order.append(sat)
                 break
         else:
             logger.debug("Satellite %s collides at every stub length; demoted", sat.ref)
             demoted.add(sat.ref)
 
-    final_wired = _wired_pins([s for s in group.satellites if s.ref in placed])
+    _validate(placed, order, demoted, lambda w: placed_rects(w))
+
+    final_wired = _wired_pins(order)
     bbox: Optional[Rect] = None
     for ref, p in placed.items():
         net_map = _pin_net_map(ref, lib[ref], pin_nets, final_wired)
