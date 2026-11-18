@@ -19,7 +19,7 @@ does not treat a crossing as a connection.
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Collection, Dict, Iterable, List, Optional, Set, Tuple
 
 from .geometry import GRID, Rect, pin_position, snap
 from .groups import NetInfo, PinRef
@@ -184,9 +184,14 @@ class Router:
         lib: Dict[str, dict],
         nets: List[NetInfo],
         area: Rect,
+        keepouts: Optional[Dict[str, Rect]] = None,
+        owner_of: Optional[Dict[str, str]] = None,
+        extra_points: Iterable[Tuple[Point, Optional[str]]] = (),
     ) -> None:
         self.placed = placed
         self.lib = lib
+        self.keepouts: Dict[str, Rect] = dict(keepouts or {})
+        self.owner_of: Dict[str, str] = dict(owner_of or {})
         pin_net = {(p.ref, p.pin): n.name for n in nets for p in n.pins}
         self.pin_point: Dict[PinRef, Point] = {}
         self.pin_net: Dict[PinRef, Optional[str]] = {}
@@ -210,14 +215,22 @@ class Router:
                     body.y2 - BODY_SHRINK,
                 )
             )
+        for pt, net in extra_points:
+            self.point_nets.setdefault(_pt(*pt), set()).add(net)
         self.area = area  # text-flow reserves this; wiring stays inside
         self.segments: List[Segment] = []
         self.wired: Set[PinRef] = set()
 
-    def blocked(self, seg: Segment, allow: Iterable[Point]) -> Optional[str]:
+    def blocked(
+        self,
+        seg: Segment,
+        allow: Iterable[Point],
+        exempt: Collection[str] = (),
+    ) -> Optional[str]:
         """Return why ``seg`` cannot be added, or ``None`` if it can.
 
-        Same-net wires may only be touched at points in ``allow``.
+        Same-net wires may only be touched at points in ``allow``. Keepouts
+        whose key is in ``exempt`` do not block ``seg``.
         """
         a, b = _ends(seg)
         if _same(a, b):
@@ -228,9 +241,12 @@ class Router:
             return "off grid"
         box = Rect(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
         if not (self.area.contains(*a) and self.area.contains(*b)):
-            return "leaves the group's bounding box"
+            return "leaves the routable area"
         if any(box.intersects(body) for body in self.bodies):
             return "crosses a symbol body"
+        for key, rect in self.keepouts.items():
+            if key not in exempt and box.intersects(rect):
+                return f"enters keepout {key}"
         for pt, nets in self.point_nets.items():
             if nets != {seg.net} and _on_segment(pt, seg):
                 return f"touches a foreign pin at {pt}"
@@ -250,7 +266,12 @@ class Router:
                 return f"touches own wire {other} at {point}"
         return None
 
-    def try_path(self, points: List[Point], net: str) -> bool:
+    def try_path(
+        self,
+        points: List[Point],
+        net: str,
+        exempt: Collection[str] = (),
+    ) -> bool:
         """Add the polyline ``points`` if every leg is free; joins only at its ends."""
         legs = [
             Segment(p[0], p[1], q[0], q[1], net) for p, q in zip(points, points[1:])
@@ -259,7 +280,7 @@ class Router:
             allow = [points[0]] if i == 0 else []
             if i == len(legs) - 1:
                 allow.append(points[-1])
-            reason = self.blocked(leg, allow)
+            reason = self.blocked(leg, allow, exempt)
             if reason:
                 logger.debug("Wire %s rejected: %s", leg, reason)
                 return False
