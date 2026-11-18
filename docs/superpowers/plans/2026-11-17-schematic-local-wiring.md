@@ -415,3 +415,47 @@ def test_wiring_adds_no_erc_errors(name, tmp_path):
 - [ ] **Step 3: Implement `erc_error_count`.** If a fixture then fails on real ERC errors, fix the cause in `local_wiring/` (not the test) and add a unit test reproducing it.
 - [ ] **Step 4: Run full suite** — `uv run pytest tests/ -x -q`; expect no new failures compared with a run on the plan's starting commit (record that baseline before starting Task 1).
 - [ ] **Step 5: Commit** — `test: Check local wiring adds no KiCad ERC errors`
+
+### Task 9: Property-text legibility inside groups
+
+Added after Task 7's visual check (ruling R17). Task 5 accepted that Reference/Value
+property text is excluded from the collision check (ruling R8) — without that, every
+satellite was demoted and nothing got wired. The rendered output shows the cost: in
+`ldo_decoupling`, C1's "10uF" collides with its own "C1" reference and with the
+adjacent GND power symbol; C2 renders as "C2 10uF" over the symbol body. The spec
+lists "wires passing through a symbol body or overlapping symbol/label text" as an
+anti-goal, and label mode does *not* have this problem, so it is a regression.
+
+Root cause: group satellites are rotated 90°/270° so their pins face the hub, but
+KiCad renders property text horizontally regardless of symbol rotation. The default
+property offsets (which assume an unrotated symbol) then push text sideways into
+neighbours.
+
+**Files:**
+- Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/layout.py` (emit per-member property offsets) or a new `local_wiring/text.py`
+- Modify: `src/circuit_synth/kicad/sch_gen/schematic_writer.py` (apply the offsets when writing grouped components)
+- Test: `tests/unit/kicad/local_wiring/test_text.py`, plus an e2e assertion
+
+**Interfaces:**
+- Produces: for each placed member, the Reference and Value text positions in
+  schematic coordinates, chosen so each text rect clears every other member's body
+  rect, every wire segment, every power symbol and every other property text in the
+  group.
+
+- [ ] **Step 1: Write the failing test** — a geometric check over all fixture groups:
+  build the group layout + wiring, compute each member's Reference/Value text rect
+  from the chosen offsets, and assert pairwise non-overlap against bodies, segments,
+  power symbols and other text rects. It must FAIL on current code (`ldo_decoupling`
+  is the known offender).
+- [ ] **Step 2: Run, expect FAIL** — `uv run pytest tests/unit/kicad/local_wiring/test_text.py -q -p no:env`
+- [ ] **Step 3: Implement.** For a rotated satellite, place Reference/Value
+  perpendicular to the stub direction (text stays horizontal); fall back to the
+  opposite side when the first choice collides; leave the text where it is today
+  when neither side fits (never demote a satellite for a text collision, and never
+  change connectivity).
+- [ ] **Step 4: Run, expect PASS**, plus `tests/generation tests/unit/kicad/local_wiring`
+  green — connectivity, ERC and `test_label_mode_output_unchanged` must be unaffected.
+- [ ] **Step 5: Re-render** `ldo_decoupling`, `divider_feedback`, `transistor_switch`
+  and `adjacent_pins` in wire mode, look at them, and record in the report that the
+  collisions above are gone.
+- [ ] **Step 6: Commit** — `fix: Place property text clear of symbols and wires in wired groups`
