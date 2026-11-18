@@ -853,6 +853,12 @@ class SchematicWriter:
         )
 
         # Use text-flow placement
+        # placement_stage names whichever step is in flight when an exception
+        # is caught below, so the error log attributes the failure to the
+        # right step instead of always blaming text-flow placement (text-flow
+        # placement and local-wiring group placement/routing share this one
+        # try/except; a single static message can't describe both).
+        placement_stage = "text-flow placement"
         try:
             from ..kicad_symbol_cache import SymbolLibCache
             from ..schematic.text_flow_placement import place_with_text_flow
@@ -889,7 +895,9 @@ class SchematicWriter:
             # In wiring mode, grouped components are replaced by one item per group
             group_of: Dict[str, wiring_plan.PlannedGroup] = {}
             if self.draw_wires:
+                placement_stage = "local wiring group inference"
                 self._plan_local_wiring()
+                placement_stage = "text-flow placement"
                 group_of = {
                     ref: pg for pg in self._wiring_planned for ref in pg.layout.placed
                 }
@@ -1047,6 +1055,7 @@ class SchematicWriter:
                     )
 
             if self._wiring_planned:
+                placement_stage = "local wiring group placement/routing"
                 self._place_and_route_groups(placement_map)
 
             # Apply to sheets
@@ -1082,7 +1091,8 @@ class SchematicWriter:
         except Exception as e:
             placement_error_time = time.perf_counter() - start_time
             logger.error(
-                f"❌ PLACE_COMPONENTS: TEXT-FLOW PLACEMENT FAILED after {placement_error_time*1000:.2f}ms: {e}"
+                f"❌ PLACE_COMPONENTS: {placement_stage.upper()} FAILED "
+                f"after {placement_error_time*1000:.2f}ms: {e}"
             )
             logger.warning("🔄 PLACE_COMPONENTS: Using fallback grid placement")
             self._wiring_routed = []  # grid placement invalidates group layouts
@@ -1601,6 +1611,19 @@ class SchematicWriter:
                 )
                 logger.debug(f"  component rotation: {comp.rotation}°")
 
+                # This call site is shared by label mode and wire mode: it
+                # runs unconditionally for every net connection. local_wiring's
+                # pin_position() uses the opposite rotation sign convention
+                # from GeometryUtils.calculate_pin_label_position_from_dict()
+                # (see the divergence comment at geometry_utils.py:315); they
+                # only agree at rotation 0/180. In label mode, comp.rotation
+                # is currently always 0 here -- nothing in the fresh-generation
+                # label-mode path can set an ordinary component's rotation.
+                # That invariant is pinned by
+                # test_label_mode_pin_position_sees_only_zero_rotation in
+                # tests/generation/test_kicad_oracle.py; if it ever fails,
+                # this call site -- not local_wiring's convention -- is what
+                # needs to change.
                 global_x, global_y = pin_position(
                     comp.position.x, comp.position.y, comp.rotation, pin_dict
                 )
