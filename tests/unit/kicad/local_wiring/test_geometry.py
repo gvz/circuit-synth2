@@ -16,6 +16,20 @@ def test_pin_position_matches_writer_math():
     assert pin_position(100, 100, 0, R) == pytest.approx((100, 96.19))
 
 
+@pytest.mark.parametrize(
+    "rot,expected,outward",
+    [
+        (0, (0.0, -3.81), (0, -1)),  # pin 1 on top
+        (90, (-3.81, 0.0), (-1, 0)),  # KiCad turns counter-clockwise: top -> left
+        (180, (0.0, 3.81), (0, 1)),
+        (270, (3.81, 0.0), (1, 0)),  # top -> right (checked with kicad-cli netlist)
+    ],
+)
+def test_rotation_follows_kicad_counter_clockwise(rot, expected, outward):
+    assert pin_position(0, 0, rot, R) == pytest.approx(expected)
+    assert pin_outward(rot, R) == outward
+
+
 @pytest.mark.parametrize("rot", [0, 90, 180, 270])
 @pytest.mark.parametrize(
     "pin",

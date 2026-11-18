@@ -17,10 +17,17 @@ def snap(v: float, grid: float = GRID) -> float:
 
 
 def _rotate(x: float, y: float, rotation: float) -> Tuple[float, float]:
+    """Rotate a schematic (y-down) vector the way KiCad rotates a symbol.
+
+    KiCad's symbol ``(at x y angle)`` turns the symbol counter-clockwise on
+    screen, which in y-down coordinates is (x, y) -> (x cos + y sin,
+    -x sin + y cos). Checked against ``kicad-cli`` netlist export: a
+    ``Device:R`` at angle 270 has pin 1 on the right.
+    """
     r = math.radians(rotation)
     return (
-        x * math.cos(r) - y * math.sin(r),
-        x * math.sin(r) + y * math.cos(r),
+        x * math.cos(r) + y * math.sin(r),
+        -x * math.sin(r) + y * math.cos(r),
     )
 
 

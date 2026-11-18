@@ -87,15 +87,10 @@ from kicad_sch_api.core.types import (
 )
 from sexpdata import Symbol
 
-# Import symbol cache for multi-unit component support
-from ..core.symbol_cache import get_symbol_cache
-from ..schematic.sheet_interface import globally_shared_net_names, shared_net_names
-
+# Import Python symbol cache specifically for graphics data
 # Use optimized symbol cache from kicad_symbol_cache for better performance,
 # but keep Python fallback for graphics data
 from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
-
-# Import Python symbol cache specifically for graphics data
 from circuit_synth.kicad.kicad_symbol_cache import (
     SymbolLibCache as PythonSymbolLibCache,
 )
@@ -105,8 +100,13 @@ from circuit_synth.kicad.schematic.placement import PlacementEngine, PlacementSt
 
 # Import existing dependencies
 from ...core.circuit import Circuit
+
+# Import symbol cache for multi-unit component support
+from ..core.symbol_cache import get_symbol_cache
+from ..schematic.sheet_interface import globally_shared_net_names, shared_net_names
 from .collision_manager import SHEET_MARGIN
 from .integrated_reference_manager import IntegratedReferenceManager
+from .local_wiring import plan as wiring_plan
 from .local_wiring.geometry import pin_position
 
 # from .kicad_formatter import format_kicad_schematic  # Removed - using integrated formatter
@@ -308,6 +308,10 @@ class SchematicWriter:
         self.hierarchical_path = hierarchical_path or []
         self.draw_bounding_boxes = draw_bounding_boxes
         self.draw_wires = draw_wires
+        self._wiring_planned: List[wiring_plan.PlannedGroup] = []
+        self._wiring_lib: Dict[str, dict] = {}
+        self._wiring_nets: list = []
+        self._wiring_routed: List[wiring_plan.RoutedGroup] = []
 
         # Create KiCad API Schematic object using create() factory method
         self.schematic = Schematic.create(
@@ -320,7 +324,9 @@ class SchematicWriter:
         )
 
         # Initialize KiCad API managers
-        self.component_manager = ComponentManager(self.schematic, project_name=self.project_name)
+        self.component_manager = ComponentManager(
+            self.schematic, project_name=self.project_name
+        )
         self.placement_engine = PlacementEngine(self.schematic)
 
         # Initialize S-expression parser
@@ -880,10 +886,29 @@ class SchematicWriter:
                         (pin_identifier, net.name)
                     )
 
+            # In wiring mode, grouped components are replaced by one item per group
+            group_of: Dict[str, wiring_plan.PlannedGroup] = {}
+            if self.draw_wires:
+                self._plan_local_wiring()
+                group_of = {
+                    ref: pg for pg in self._wiring_planned for ref in pg.layout.placed
+                }
+            added_groups: set = set()
+
             # Add components individually (multi-unit components will be placed side-by-side)
             # Create unique placement keys for multi-unit components
             placement_key_map = {}  # Maps unique placement key -> component
             for comp in components_needing_placement:
+                pg = group_of.get(comp.reference)
+                if pg is not None:
+                    if pg.key not in added_groups:
+                        added_groups.add(pg.key)
+                        bbox = pg.layout.bbox
+                        component_bboxes.append((pg.key, bbox.width, bbox.height))
+                        logger.debug(
+                            f"  {pg.key}: group bbox {bbox.width:.1f}x{bbox.height:.1f}mm"
+                        )
+                    continue
                 # Create unique key for placement (reference + unit number)
                 unit_num = getattr(comp, "unit", 1)
                 placement_key = f"{comp.reference}_U{unit_num}"
@@ -1021,6 +1046,9 @@ class SchematicWriter:
                         f"      Applied position to {comp.reference} unit {getattr(comp, 'unit', 1)}: ({x}, {y})"
                     )
 
+            if self._wiring_planned:
+                self._place_and_route_groups(placement_map)
+
             # Apply to sheets
             if (
                 hasattr(self.circuit, "child_instances")
@@ -1057,6 +1085,7 @@ class SchematicWriter:
                 f"❌ PLACE_COMPONENTS: TEXT-FLOW PLACEMENT FAILED after {placement_error_time*1000:.2f}ms: {e}"
             )
             logger.warning("🔄 PLACE_COMPONENTS: Using fallback grid placement")
+            self._wiring_routed = []  # grid placement invalidates group layouts
 
             # Fallback to simple grid placement
             try:
@@ -1071,6 +1100,71 @@ class SchematicWriter:
         total_time = time.perf_counter() - start_time
         logger.info(
             f"🏁 PLACE_COMPONENTS: ✅ PLACEMENT COMPLETE in {total_time*1000:.2f}ms"
+        )
+
+    def _plan_local_wiring(self) -> None:
+        """Infer local-wiring groups for this sheet and lay them out.
+
+        Fills ``self._wiring_planned`` (hub-relative layouts), ``self._wiring_lib``
+        and ``self._wiring_nets``. Multi-unit components and components without
+        symbol pin data stay ungrouped.
+        """
+        symbol_cache = get_symbol_cache()
+        lib: Dict[str, Optional[dict]] = {}
+        excluded: set = set()
+        unit_seen: Dict[str, int] = {}
+        for comp in self.schematic.components:
+            ref = comp.reference
+            unit_seen[ref] = unit_seen.get(ref, 0) + 1
+            lib[ref] = SymbolLibCache.get_symbol_data(comp.lib_id)
+            symbol_def = symbol_cache.get_symbol(comp.lib_id)
+            if (getattr(symbol_def, "units", 1) if symbol_def else 1) > 1:
+                excluded.add(ref)
+        excluded.update(ref for ref, n in unit_seen.items() if n > 1)
+
+        circuit_nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        usable = {ref: data for ref, data in lib.items() if data}
+        self._wiring_nets = wiring_plan.build_net_infos(
+            (
+                (net.name, bool(getattr(net, "is_power", False)), net.connections)
+                for net in circuit_nets
+            ),
+            usable,
+            find_pin_by_identifier,
+        )
+        self._wiring_lib = usable
+        self._wiring_planned = wiring_plan.plan_groups(lib, excluded, self._wiring_nets)
+
+    def _place_and_route_groups(self, placement_map: Dict[str, tuple]) -> None:
+        """Move each planned group to its text-flow center and route its wires.
+
+        Args:
+            placement_map: Text-flow result, item key -> (center_x, center_y).
+        """
+        placed: List[wiring_plan.PlannedGroup] = []
+        for pg in self._wiring_planned:
+            if pg.key not in placement_map:
+                logger.warning(f"Group {pg.key} was not placed by text-flow")
+                continue
+            cx, cy = placement_map[pg.key]
+            layout = wiring_plan.center_layout(pg.layout, cx, cy)
+            for ref, member in layout.placed.items():
+                comp = self.component_manager.find_component(ref)
+                if comp is None:
+                    logger.warning(f"Group member {ref} not found on sheet")
+                    continue
+                comp.position = Point(member.x, member.y)
+                comp.rotation = member.rotation
+            placed.append(wiring_plan.PlannedGroup(pg.group, layout))
+        self._wiring_routed = wiring_plan.route_groups(
+            placed,
+            self._wiring_lib,
+            self._wiring_nets,
+            self._globally_shared_net_names(),
         )
 
     def _globally_shared_net_names(self) -> set:
@@ -1336,6 +1430,80 @@ class SchematicWriter:
         logger.debug(f"Fixed Value positions in {sch_file_path}")
         self._power_symbols_to_fix = []  # Clear for next use
 
+    def _append_net_label(
+        self, net, net_name: str, global_x: float, global_y: float, global_angle: float
+    ) -> Label:
+        """Append one signal-net label (type per ``_is_net_hierarchical``) at a point.
+
+        Args:
+            net: The circuit net object.
+            net_name: Label text.
+            global_x: Label x in schematic coordinates.
+            global_y: Label y in schematic coordinates.
+            global_angle: Label rotation in degrees (direction the label points).
+
+        Returns:
+            The created label.
+        """
+        # Determine label type: hierarchical if shared with parent OR used by children
+        # Local labels are ONLY for nets that are purely internal to this sheet
+        is_hierarchical = self._is_net_hierarchical(net)
+        label_type = LabelType.HIERARCHICAL if is_hierarchical else LabelType.LOCAL
+
+        # Create label using the API
+        label = Label(
+            uuid=str(uuid_module.uuid4()),
+            position=Point(global_x, global_y),
+            text=net_name,
+            label_type=label_type,
+            rotation=float(global_angle),
+        )
+
+        # Add to schematic _data directly to bypass kicad-sch-api methods
+        if not hasattr(self.schematic, "_data"):
+            self.schematic.labels.append(label)
+        else:
+            # Hierarchical labels go in separate list
+            if label.label_type == LabelType.HIERARCHICAL:
+                if "hierarchical_labels" not in self.schematic._data:
+                    self.schematic._data["hierarchical_labels"] = []
+
+                # Use canonical justification calculation from label_utils
+                from ..schematic.label_utils import calculate_hierarchical_label_justify
+
+                justify = calculate_hierarchical_label_justify(label.rotation)
+
+                label_dict = {
+                    "uuid": label.uuid,
+                    "position": {"x": label.position.x, "y": label.position.y},
+                    "text": label.text,
+                    "rotation": label.rotation,
+                    "size": label.size,
+                    "shape": (
+                        label.shape if label.shape else "input"
+                    ),  # Default to "input" if None
+                    "justify": justify,
+                }
+                self.schematic._data["hierarchical_labels"].append(label_dict)
+            else:
+                if "labels" not in self.schematic._data:
+                    self.schematic._data["labels"] = []
+                label_dict = {
+                    "uuid": label.uuid,
+                    "position": {"x": label.position.x, "y": label.position.y},
+                    "text": label.text,
+                    "label_type": (
+                        label.label_type.value
+                        if hasattr(label.label_type, "value")
+                        else label.label_type
+                    ),
+                    "rotation": label.rotation,
+                    "size": label.size,
+                }
+                self.schematic._data["labels"].append(label_dict)
+
+        return label
+
     def _add_pin_level_net_labels(self):
         """
         Add local net labels or power symbols at component pins for all nets.
@@ -1368,6 +1536,9 @@ class SchematicWriter:
             if isinstance(self.circuit.nets, dict)
             else self.circuit.nets
         )
+
+        # Pins joined by local wires get no label of their own (wiring mode)
+        wired_pins = wiring_plan.wired_pin_set(self._wiring_routed)
 
         for net in circuit_nets:
             net_name = net.name
@@ -1416,6 +1587,9 @@ class SchematicWriter:
                     logger.warning(
                         f"Pin {pin_identifier} not found for component {comp_ref} in net {net_name}"
                     )
+                    continue
+
+                if (actual_ref, str(pin_dict.get("number"))) in wired_pins:
                     continue
 
                 pin_angle = float(pin_dict.get("orientation", 0.0))
@@ -1495,63 +1669,9 @@ class SchematicWriter:
                     # Power symbols don't create labels - skip the rest
                     continue
 
-                # Determine label type: hierarchical if shared with parent OR used by children
-                # Local labels are ONLY for nets that are purely internal to this sheet
-                is_hierarchical = self._is_net_hierarchical(net)
-                label_type = (
-                    LabelType.HIERARCHICAL if is_hierarchical else LabelType.LOCAL
+                label = self._append_net_label(
+                    net, net_name, global_x, global_y, global_angle
                 )
-
-                # Create label using the API
-                label = Label(
-                    uuid=str(uuid_module.uuid4()),
-                    position=Point(global_x, global_y),
-                    text=net_name,
-                    label_type=label_type,
-                    rotation=float(global_angle),
-                )
-
-                # Add to schematic _data directly to bypass kicad-sch-api methods
-                if not hasattr(self.schematic, "_data"):
-                    self.schematic.labels.append(label)
-                else:
-                    # Hierarchical labels go in separate list
-                    if label.label_type == LabelType.HIERARCHICAL:
-                        if "hierarchical_labels" not in self.schematic._data:
-                            self.schematic._data["hierarchical_labels"] = []
-
-                        # Use canonical justification calculation from label_utils
-                        from ..schematic.label_utils import calculate_hierarchical_label_justify
-                        justify = calculate_hierarchical_label_justify(label.rotation)
-
-                        label_dict = {
-                            "uuid": label.uuid,
-                            "position": {"x": label.position.x, "y": label.position.y},
-                            "text": label.text,
-                            "rotation": label.rotation,
-                            "size": label.size,
-                            "shape": (
-                                label.shape if label.shape else "input"
-                            ),  # Default to "input" if None
-                            "justify": justify,
-                        }
-                        self.schematic._data["hierarchical_labels"].append(label_dict)
-                    else:
-                        if "labels" not in self.schematic._data:
-                            self.schematic._data["labels"] = []
-                        label_dict = {
-                            "uuid": label.uuid,
-                            "position": {"x": label.position.x, "y": label.position.y},
-                            "text": label.text,
-                            "label_type": (
-                                label.label_type.value
-                                if hasattr(label.label_type, "value")
-                                else label.label_type
-                            ),
-                            "rotation": label.rotation,
-                            "size": label.size,
-                        }
-                        self.schematic._data["labels"].append(label_dict)
 
                 # Track that this label belongs to this component
                 if actual_ref not in component_labels:
@@ -1567,7 +1687,53 @@ class SchematicWriter:
                     f"Added hierarchical label for net {net_name} at component {actual_ref}.{pin_identifier}"
                 )
 
+        if self._wiring_routed:
+            self._add_local_wiring({net.name: net for net in circuit_nets})
+
         return component_labels
+
+    def _add_local_wiring(self, nets_by_name: Dict[str, object]) -> None:
+        """Write routed wires, junctions and one label per labelled wired net.
+
+        Args:
+            nets_by_name: Circuit nets of this sheet keyed by name.
+        """
+        wires = self.schematic._data.setdefault("wires", [])
+        junctions = self.schematic._data.setdefault("junctions", [])
+        for routed in self._wiring_routed:
+            for seg in routed.wiring.segments:
+                wires.append(
+                    {
+                        "uuid": str(uuid_module.uuid4()),
+                        "points": [
+                            {"x": seg.x1, "y": seg.y1},
+                            {"x": seg.x2, "y": seg.y2},
+                        ],
+                    }
+                )
+            for x, y in routed.wiring.junctions:
+                junctions.append(
+                    {
+                        "uuid": str(uuid_module.uuid4()),
+                        "position": {"x": x, "y": y},
+                        "diameter": 0,
+                    }
+                )
+            for anchor in routed.wiring.labels:
+                # LabelAnchor rotation is the direction the label points away
+                # from its stub, the same convention as pin labels above.
+                self._append_net_label(
+                    nets_by_name[anchor.net],
+                    anchor.net,
+                    anchor.x,
+                    anchor.y,
+                    anchor.rotation,
+                )
+            logger.info(
+                f"Wrote group {routed.group.hub}: {len(routed.wiring.segments)} wires, "
+                f"{len(routed.wiring.junctions)} junctions, "
+                f"{len(routed.wiring.labels)} labels"
+            )
 
     def _add_subcircuit_sheets(self):
         """
@@ -2763,13 +2929,13 @@ def write_schematic_file(schematic, out_path: str):
         logger.debug("Hiding non-essential properties (all except Reference and Value)")
         for component in schematic.components:
             # Access the raw component data
-            if hasattr(component, '_data'):
+            if hasattr(component, "_data"):
                 comp_data = component._data
             else:
                 comp_data = component
 
             # Mark all properties except Reference and Value as hidden
-            if hasattr(comp_data, 'hidden_properties'):
+            if hasattr(comp_data, "hidden_properties"):
                 for prop_name in list(component.properties.keys()):
                     if prop_name not in ("Reference", "Value"):
                         comp_data.hidden_properties.add(prop_name)
