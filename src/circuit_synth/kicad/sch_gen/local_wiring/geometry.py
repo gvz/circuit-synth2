@@ -1,7 +1,17 @@
 """Pure geometry helpers for schematic pin positions and symbol extents.
 
-Library symbol coordinates are y-up; schematic coordinates are y-down. The
-pin math here reproduces the label placement math in ``schematic_writer``.
+Library symbol coordinates are y-up; schematic coordinates are y-down.
+
+``_rotate`` below rotates a pin offset the way KiCad rotates a symbol on
+screen; see its docstring for the exact formula and the kicad-cli-verified
+convention it follows. This is *not* the same sign convention as
+``circuit_synth.kicad.schematic.geometry_utils.GeometryUtils.calculate_pin_label_position_from_dict``,
+which is the canonical implementation used by fresh generation's label
+placement and by the synchronizer; that function was left unchanged (see
+its own comment for why) and the two now disagree for 90/270 degree
+rotations. The pin math here does **not** reproduce that function's math —
+it was independently derived and checked against ``kicad-cli`` netlist
+export output instead.
 """
 
 import math

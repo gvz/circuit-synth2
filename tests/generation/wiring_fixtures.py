@@ -142,8 +142,17 @@ def two_sheet_shared():
 
 @circuit(name="wired_net_two_groups")
 def wired_net_two_groups():
-    """LM317 feedback divider plus a header J1 whose pin 1 is on VOUT."""
+    """LM317 feedback divider plus a header J1 that forms its own group.
+
+    J1 shares VOUT with U1's group (pin 1) but also gets its own satellite
+    (C3, bridging pins 2 and 3) that touches nothing in U1's group, so J1
+    becomes a real hub with a member of its own rather than staying
+    ungrouped for lack of any satellite. VOUT is then wired inside U1's
+    group *and* has a pin inside J1's group, which is the case the brief
+    describes.
+    """
     vout, adj, gnd = Net("VOUT"), Net("ADJ"), Net("GND")
+    j_a, j_b = Net("J_A"), Net("J_B")
     u1 = Component(
         symbol="Regulator_Linear:LM317_TO-220",
         ref="U1",
@@ -155,6 +164,7 @@ def wired_net_two_groups():
         footprint="Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
     )
     r1, r2 = _r("R1", "240"), _r("R2", "1k")
+    c3 = _c("C3")
     u1["VO"] += vout
     u1["ADJ"] += adj
     r1[1] += vout
@@ -162,6 +172,10 @@ def wired_net_two_groups():
     r2[1] += adj
     r2[2] += gnd
     j1[1] += vout
+    j1[2] += j_a
+    j1[3] += j_b
+    c3[1] += j_a
+    c3[2] += j_b
 
 
 @circuit(name="no_hub")

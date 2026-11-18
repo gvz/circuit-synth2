@@ -37,9 +37,39 @@ def test_divider_adj_is_wired_not_labelled(tmp_path):
     assert not re.search(LABEL.format("ADJ"), text)
 
 
+def test_wired_net_two_groups_forms_two_real_groups(tmp_path, monkeypatch):
+    """J1 must become a real hub group (via its own satellite C3), not stay
+    ungrouped for lack of a satellite. Otherwise this fixture never actually
+    exercises a net with a pin in two different groups on the same sheet,
+    and the label assertions below would be checking a single-group
+    schematic that happens to also contain an unrelated, ungrouped J1.
+    """
+    calls: List[List[Tuple[str, float, float]]] = []
+    orig = text_flow_placement.place_with_text_flow
+
+    def spy(items, *args, **kwargs):
+        calls.append(list(items))
+        return orig(items, *args, **kwargs)
+
+    monkeypatch.setattr(text_flow_placement, "place_with_text_flow", spy)
+    generate(FIXTURES["wired_net_two_groups"], tmp_path, draw_wires=True)
+    keys = {k for items in calls for k, _, _ in items}
+    assert {"GROUP_U1", "GROUP_J1"} <= keys
+    assert "J1_U1" not in keys
+
+
 def test_shared_net_keeps_one_label(tmp_path):
+    """VOUT is wired inside U1's group (U1.VO<->R1) and also lands on a pin
+    inside J1's group (J1.1). Each group's own wire run needs its own VOUT
+    label so the two otherwise-disconnected wire islands resolve to one net
+    by name; the fully-internal nets of each group (ADJ inside U1's group,
+    J_A/J_B inside J1's group) must not get a label.
+    """
     proj = generate(FIXTURES["wired_net_two_groups"], tmp_path, draw_wires=True)
-    assert re.search(LABEL.format("VOUT"), proj.root_sch.read_text())
+    text = proj.root_sch.read_text()
+    assert len(re.findall(LABEL.format("VOUT"), text)) == 2
+    for internal in ("ADJ", "J_A", "J_B"):
+        assert not re.search(LABEL.format(internal), text)
 
 
 def test_adjacent_pins_wire_what_fits(tmp_path):
