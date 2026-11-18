@@ -1042,6 +1042,15 @@ class SchematicWriter:
 
             logger.info(f"📄 PLACE_COMPONENTS: Selected sheet size: {selected_sheet}")
 
+            # place_with_text_flow may have picked a bigger sheet than the
+            # paper_size this writer was constructed with (callers all pass
+            # a fixed default) -- write that back so the schematic's own
+            # (paper ...) header matches where components actually landed,
+            # instead of silently drawing content past a smaller page border.
+            if selected_sheet != self.paper_size:
+                self.paper_size = selected_sheet
+                self.schematic.set_paper_size(selected_sheet)
+
             # Apply placements to components and sheets
             placement_map = {ref: (x, y) for ref, x, y in placements}
 
