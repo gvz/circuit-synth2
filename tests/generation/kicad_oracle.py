@@ -8,7 +8,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Set, FrozenSet, Tuple
+from typing import Callable, Dict, FrozenSet, List, Set, Tuple
 
 PinPartition = Set[FrozenSet[Tuple[str, str]]]
 
@@ -36,9 +36,19 @@ def kicad_pin_partition(root_sch: Path) -> PinPartition:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.xml"
         subprocess.run(
-            ["kicad-cli", "sch", "export", "netlist", "--format", "kicadxml",
-             "-o", str(out), str(root_sch)],
-            check=True, capture_output=True,
+            [
+                "kicad-cli",
+                "sch",
+                "export",
+                "netlist",
+                "--format",
+                "kicadxml",
+                "-o",
+                str(out),
+                str(root_sch),
+            ],
+            check=True,
+            capture_output=True,
         )
         tree = ET.parse(out)
     groups: Dict[str, Set[Tuple[str, str]]] = {}
@@ -93,6 +103,33 @@ def generate(
     sheets = sorted(project_dir.glob("*.kicad_sch"))
     root_sch = project_dir / f"{json_path.stem}.kicad_sch"
     return GeneratedProject(project_dir, root_sch, json_path, sheets)
+
+
+def erc_error_count(root_sch: Path) -> int:
+    """Run KiCad's ERC on root_sch and return the total error-severity count.
+
+    kicad-cli reports violations per sheet in a hierarchical project, so
+    this sums violations across every sheet entry in the report.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "erc.json"
+        subprocess.run(
+            [
+                "kicad-cli",
+                "sch",
+                "erc",
+                "--format",
+                "json",
+                "--severity-error",
+                "-o",
+                str(out),
+                str(root_sch),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        report = json.loads(out.read_text())
+    return sum(len(sheet["violations"]) for sheet in report.get("sheets", []))
 
 
 def strip_uuids(text: str) -> str:
