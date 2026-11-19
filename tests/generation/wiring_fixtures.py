@@ -191,6 +191,41 @@ def no_hub():
     c1[2] += gnd
 
 
+@circuit(name="no_hub_horizontal")
+def no_hub_horizontal():
+    """Two-pin parts whose pins face sideways, so links can reach them.
+
+    Same shape as no_hub, but Device:D is drawn horizontally: pin 1 faces
+    left and pin 2 faces right, so each pin escapes its own keepout in
+    8.89 mm (under MAX_ESCAPE), where Device:R's vertical pins would need
+    21.59 mm and never escape. No component has three pins, so group
+    inference produces nothing and every part is its own placement item --
+    which is exactly the situation the endpoint relaxation is for.
+
+    VIN, MID and GND are all three characters long on purpose. TextFlowPlacer
+    sorts placement items by descending cell area, and a cell's width grows
+    with the length of the longest net name attached to it. If the names
+    were different lengths, D1 and D2 would get different cell widths and
+    the stable sort would place the wider one first regardless of
+    declaration order -- which can easily put D2 to the left of D1. With
+    all three names tied in length, D1's and D2's cells tie in area too, so
+    the stable sort preserves declaration order: D1 lands left, D2 lands
+    right. That is what makes MID's two pins -- D1 pin 2 (facing right) and
+    D2 pin 1 (facing left) -- face each other across the gap instead of
+    away from it. Renaming any one of these nets to a different length can
+    silently break this fixture: the symptom is not a wrong wire but a
+    quiet fallback to labels, because the only remaining path is too long
+    for MAX_LINK_LENGTH.
+    """
+    vin, mid, gnd = Net("VIN"), Net("MID"), Net("GND")
+    d1 = Component(symbol="Device:D", ref="D1", footprint="Diode_SMD:D_0603_1608Metric")
+    d2 = Component(symbol="Device:D", ref="D2", footprint="Diode_SMD:D_0603_1608Metric")
+    d1[1] += vin
+    d1[2] += mid
+    d2[1] += mid
+    d2[2] += gnd
+
+
 def _two_regulators(mid_name: str) -> Tuple[Net, Net]:
     """Build two regulator groups joined by a two-pin signal net.
 
@@ -332,6 +367,7 @@ FIXTURES: Dict[str, Callable[[], object]] = {
         "bridge_across_hub": bridge_across_hub,
         "two_sheet_shared": two_sheet_shared,
         "no_hub": no_hub,
+        "no_hub_horizontal": no_hub_horizontal,
         "wired_net_two_groups": wired_net_two_groups,
         "hub_to_hub": hub_to_hub,
         "link_past_power": link_past_power,

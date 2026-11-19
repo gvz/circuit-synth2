@@ -19,6 +19,14 @@ cells: the space between items is empty but for other links. Every
 candidate segment is collision-checked, a wire may only enter the keepout
 of the item its own pin sits in (the space the suppressed label would have
 taken), and anything not provably clear falls back to a net label.
+
+An endpoint needs at least `SATELLITE_PINS` (2) pins: the floor exists
+only to exclude refs with no usable pin geometry (multi-unit components,
+or components whose symbol pin data could not be loaded), not to exclude
+two-pin passives as endpoints. What keeps a group's own internal nets out
+of link detection is the "two different items" rule, not a higher pin
+floor: any pair of pins the group router already reached sits inside one
+`LinkItem`'s `refs` and so never satisfies that check.
 """
 
 import logging
@@ -27,7 +35,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from .geometry import GRID, Rect, pin_outward, snap
-from .groups import HUB_MIN_PINS, NetInfo, PinRef, pin_sort_key
+from .groups import SATELLITE_PINS, NetInfo, PinRef, pin_sort_key
 from .layout import CLEARANCE, _lib_pin
 from .router import (
     LabelAnchor,
@@ -117,6 +125,9 @@ def find_links(
             reference absent from this map (for example a multi-unit
             component, excluded by the caller because per-unit pin
             geometry is not computed here) is never a valid endpoint.
+            A present reference qualifies once it has at least
+            `SATELLITE_PINS` (2) pins: the floor exists only to exclude
+            refs with unusable pin data, not to exclude two-pin passives.
         wired: Pins the group pass already wired. An endpoint already
             wired by group routing cannot also be a link endpoint.
         routed_nets: Net names the group pass already drew a wire on. A
@@ -149,12 +160,15 @@ def find_links(
             logger.debug("Net %s rejected: an endpoint is already wired", net.name)
             continue
 
-        # Endpoint pin-count floor: HUB_MIN_PINS for now. A later task
-        # relaxes this to SATELLITE_PINS so two-pin passives qualify too;
-        # that change is this one line.
+        # Endpoint pin-count floor: SATELLITE_PINS, not HUB_MIN_PINS. The
+        # floor exists only to exclude refs with unusable pin data (absent
+        # from pin_counts entirely); it is not what keeps a group's own
+        # internal nets out of link detection -- the "two different items"
+        # check below does that, since both of a group's pins sit inside
+        # the same LinkItem's refs.
         if (
-            pin_counts.get(p1.ref, 0) < HUB_MIN_PINS
-            or pin_counts.get(p2.ref, 0) < HUB_MIN_PINS
+            pin_counts.get(p1.ref, 0) < SATELLITE_PINS
+            or pin_counts.get(p2.ref, 0) < SATELLITE_PINS
         ):
             logger.debug(
                 "Net %s rejected: an endpoint is below the pin-count floor", net.name

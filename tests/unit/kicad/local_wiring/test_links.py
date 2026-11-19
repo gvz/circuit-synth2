@@ -137,15 +137,17 @@ def test_both_pins_in_the_same_item_is_not_a_link():
     assert find_links(nets, items, _base_pin_counts(), set(), set()) == []
 
 
-def test_two_pin_component_is_not_a_link_endpoint():
-    # pin_counts={"U1": 3, "R1": 2}
+def test_two_pin_component_is_a_link_endpoint():
+    # pin_counts={"D1": 2, "D2": 2}, each its own item
     items = {
-        "X": link_item("X", ["U1"], [Rect(0, 0, 2, 2)]),
-        "Y": link_item("Y", ["R1"], [Rect(20, 20, 22, 22)]),
+        "X": link_item("X", ["D1"], [Rect(0, 0, 2, 2)]),
+        "Y": link_item("Y", ["D2"], [Rect(20, 20, 22, 22)]),
     }
-    pin_counts = {"U1": 3, "R1": 2}
-    nets = [NetInfo("MID", False, (PinRef("U1", "2"), PinRef("R1", "1")))]
-    assert find_links(nets, items, pin_counts, set(), set()) == []
+    pin_counts = {"D1": 2, "D2": 2}
+    nets = [NetInfo("MID", False, (PinRef("D1", "2"), PinRef("D2", "1")))]
+    assert find_links(nets, items, pin_counts, set(), set()) == [
+        Link("MID", PinRef("D1", "2"), PinRef("D2", "1"))
+    ]
 
 
 def test_ref_absent_from_pin_counts_is_not_a_link_endpoint():

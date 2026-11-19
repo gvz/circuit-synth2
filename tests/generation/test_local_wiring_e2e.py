@@ -95,9 +95,29 @@ def test_adjacent_pins_wire_what_fits(tmp_path):
 
 
 def test_no_hub_identical_to_label_mode(tmp_path):
+    """R1/R2/C1 have no hub, so the endpoint pin-count floor alone never
+    excluded them -- they fail on geometry, not eligibility. Device:R and
+    Device:C are drawn vertically, so their pins face up/down straight into
+    their own Reference/Value/Footprint text; escaping that keepout needs
+    19.05-25.40 mm against MAX_ESCAPE of 10.16 mm, so no pin here can ever
+    be a link endpoint regardless of the pin-count relaxation below. This
+    assertion stays true after that relaxation for that reason: the
+    relaxation changes which *components* qualify, not which *geometry* is
+    routable."""
     a = generate(FIXTURES["no_hub"], tmp_path / "a")
     b = generate(FIXTURES["no_hub"], tmp_path / "b", draw_wires=True)
     assert strip_uuids(a.root_sch.read_text()) == strip_uuids(b.root_sch.read_text())
+
+
+def test_horizontal_two_pin_parts_get_linked(tmp_path):
+    """D1 and D2 have two pins each, so before the endpoint relaxation
+    neither qualified. Their pins face sideways, so unlike no_hub's
+    resistors they can actually escape their keepouts."""
+    proj = generate(FIXTURES["no_hub_horizontal"], tmp_path, draw_wires=True)
+    text = proj.root_sch.read_text()
+    assert text.count("(wire") >= 1
+    assert not re.search(LABEL.format("MID"), text)
+    assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
 
 
 def test_wire_mode_writes_junctions(tmp_path):
