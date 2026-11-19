@@ -271,8 +271,19 @@ def test_route_sheet_links_seeds_the_router_with_group_segments():
     assert rl.wiring.wired_pins == set()
 
 
+def _on_segment(point, seg) -> bool:
+    """True if ``point`` lies on the axis-aligned segment ``seg``."""
+    eps = 1e-6
+    return (
+        min(seg.x1, seg.x2) - eps <= point[0] <= max(seg.x1, seg.x2) + eps
+        and min(seg.y1, seg.y2) - eps <= point[1] <= max(seg.y1, seg.y2) + eps
+    )
+
+
 def test_route_sheet_links_seeds_group_label_anchors_as_foreign_points():
-    # a group LabelAnchor for net "OTHER" sits on the only straight trunk
+    # a group LabelAnchor for net "OTHER" sits on the straight trunk, so the
+    # link has to leave it: the same scene routes straight through that point
+    # when no anchor is seeded
     placed, lib, nets, items = _mid_scene()
     links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
     area = usable_area("A4")
@@ -282,9 +293,14 @@ def test_route_sheet_links_seeds_group_label_anchors_as_foreign_points():
     anchor = LabelAnchor("OTHER", point[0], point[1], 0.0)
     routed = RoutedGroup(_dummy_group(), _dummy_layout(), WiringResult(labels=[anchor]))
 
+    clear = route_sheet_links(links, items, placed, lib, nets, area, [], set())
     rl = route_sheet_links(links, items, placed, lib, nets, area, [routed], set())
 
-    assert rl.wiring.wired_pins == set()
+    assert any(_on_segment(point, s) for s in clear.wiring.segments)
+    assert not any(_on_segment(point, s) for s in rl.wiring.segments)
+    # the detour is a real route, not a fallback to labels
+    assert rl.wiring.wired_pins == {PinRef("U1", "2"), PinRef("U2", "3")}
+    assert len(rl.wiring.segments) > len(clear.wiring.segments)
 
 
 def test_route_sheet_links_returns_no_group_segments():

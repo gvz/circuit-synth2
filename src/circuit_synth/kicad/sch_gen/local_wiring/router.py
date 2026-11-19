@@ -312,7 +312,49 @@ def path_length(points: List[Point]) -> float:
     )
 
 
+def z_paths(p: Point, q: Point, crossbars: Iterable[float]) -> List[List[Point]]:
+    """Three-segment polylines from ``p`` to ``q``, one turn on each crossbar.
+
+    Each crossbar yields up to two shapes: the vertical-horizontal-vertical
+    polyline that leaves ``p``'s column, runs along the crossbar as a y
+    coordinate and returns to ``q``'s column, and the
+    horizontal-vertical-horizontal polyline that does the same with the
+    crossbar as an x coordinate. Unlike the one-bend shapes ``paths``
+    enumerates, a three-segment path can leave the straight corridor
+    between two points and come back to it, which is how a wire gets around
+    an obstacle sitting across that corridor.
+
+    Args:
+        p: Start point.
+        q: End point.
+        crossbars: Coordinates to turn on, read as a y for the
+            vertical-horizontal-vertical shape and as an x for the
+            horizontal-vertical-horizontal one.
+
+    Returns:
+        The candidate polylines, ordered by total Manhattan length and then
+        by their own points. A shape with a zero-length leg is dropped: it
+        is the straight run or one of the two L shapes ``paths`` already
+        returns, not a third shape. That drops the shape whose crossbar
+        falls on an endpoint's own coordinate, and -- when ``p`` and ``q``
+        share a coordinate -- the one orientation whose middle leg would
+        collapse.
+    """
+    out: List[List[Point]] = []
+    for c in crossbars:
+        for polyline in (
+            [p, _pt(p[0], c), _pt(q[0], c), q],
+            [p, _pt(c, p[1]), _pt(c, q[1]), q],
+        ):
+            if any(_same(a, b) for a, b in zip(polyline, polyline[1:])):
+                continue
+            out.append(polyline)
+    out.sort(key=lambda polyline: (path_length(polyline), polyline))
+    return out
+
+
 def nearest_on(p: Point, seg: Segment) -> Point:
+    """Return the point of ``seg`` closest to ``p``, clamped to its ends."""
     x = min(max(p[0], min(seg.x1, seg.x2)), max(seg.x1, seg.x2))
     y = min(max(p[1], min(seg.y1, seg.y2)), max(seg.y1, seg.y2))
     return _pt(x, y)

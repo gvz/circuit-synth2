@@ -16,6 +16,7 @@ from circuit_synth.kicad.sch_gen.local_wiring.router import (
     Router,
     Segment,
     path_length,
+    z_paths,
 )
 
 R = "Device:R"
@@ -101,3 +102,40 @@ def test_path_length_sums_the_legs() -> None:
 
 def test_path_length_of_a_single_point_is_zero() -> None:
     assert path_length([(2.54, 2.54)]) == 0.0
+
+
+def test_z_paths_builds_both_orientations() -> None:
+    assert z_paths((0.0, 0.0), (10.0, 10.0), [5.0]) == [
+        [(0.0, 0.0), (0.0, 5.0), (10.0, 5.0), (10.0, 10.0)],
+        [(0.0, 0.0), (5.0, 0.0), (5.0, 10.0), (10.0, 10.0)],
+    ]
+
+
+def test_z_paths_skips_degenerate_crossbars() -> None:
+    """A crossbar on either endpoint's own coordinate collapses the Z into
+    an L, which paths() already enumerates, so it is dropped rather than
+    returned with a zero-length leg."""
+    assert z_paths((0.0, 0.0), (10.0, 10.0), [0.0]) == []
+    assert z_paths((0.0, 0.0), (10.0, 10.0), [10.0]) == []
+
+
+def test_z_paths_orders_by_length() -> None:
+    out = z_paths((0.0, 0.0), (10.0, 20.0), [40.0, 5.0])
+    lengths = [
+        sum(abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(p, p[1:])) for p in out
+    ]
+    assert lengths == sorted(lengths)
+
+
+def test_z_paths_drops_the_orientation_an_aligned_pair_collapses() -> None:
+    """Aligned endpoints collapse one orientation's middle leg to zero
+    length, so only the orientation that actually detours survives. This is
+    the case link routing needs: two escape points facing away from each
+    other sit on one row, and the only clear path is the one that leaves
+    that row, turns along a crossbar and comes back to it."""
+    assert z_paths((0.0, 0.0), (10.0, 0.0), [5.0]) == [
+        [(0.0, 0.0), (0.0, 5.0), (10.0, 5.0), (10.0, 0.0)]
+    ]
+    assert z_paths((0.0, 0.0), (0.0, 10.0), [5.0]) == [
+        [(0.0, 0.0), (5.0, 0.0), (5.0, 10.0), (0.0, 10.0)]
+    ]

@@ -20,6 +20,7 @@ from local_wiring_cases import (
     crossing_link_scene,
     lib_pin,
     link_scene,
+    same_facing_link_scene,
 )
 
 from circuit_synth.kicad.sch_gen.local_wiring import links as links_module
@@ -319,6 +320,38 @@ def test_link_between_adjacent_items_is_wired():
     assert result.wired_pins == {PinRef("U1", "2"), PinRef("U2", "3")}
     # two escape stubs and one straight trunk
     assert [s.net for s in result.segments] == ["MID", "MID", "MID"]
+    assert_links_are_electrically_sound(result, placed, lib, nets, items)
+
+
+def test_link_between_same_facing_pins_routes_around(monkeypatch):
+    """Both of MID's pins face right, so U2's escape point lands beyond its
+    own item and every one-bend trunk has to re-cross U2 -- the
+    horizontal-first L through its keepout, the vertical-first L through its
+    body. The link is routed as a three-segment path around U2 instead.
+
+    Going round a whole item is longer than the default cap allows (the
+    shortest clear path here measures 88.90 mm), so the cap is raised as in
+    the crossing tests above: the rule under test is the three-segment
+    fallback, not the length cap.
+    """
+    monkeypatch.setattr(links_module, "MAX_LINK_LENGTH", 120.0)
+    scene = same_facing_link_scene()
+    placed, lib, nets, items = scene
+    link = Link("MID", PinRef("U1", "2"), PinRef("U2", "2"))
+    router = _router(scene, cls=_RecordingRouter)
+    result = route_links(router, [link], items, NEVER)
+    assert result.wired_pins == {PinRef("U1", "2"), PinRef("U2", "2")}
+    # two escape stubs and a three-segment trunk, not a one-bend trunk
+    assert len(result.segments) == 5
+    # the accepted candidate's legs: both escape legs exempt, all three
+    # trunk legs exempt from nothing
+    assert _exempt_per_leg(router, "MID")[-5:] == [
+        ("U1_U1",),
+        (),
+        (),
+        (),
+        ("U2_U1",),
+    ]
     assert_links_are_electrically_sound(result, placed, lib, nets, items)
 
 
