@@ -44,7 +44,7 @@ Input classes the spec implies that no single task's happy path exercises. Each 
 | `tests/unit/kicad/local_wiring/test_router.py` | **New.** Keepout and exemption behaviour of the generalised `Router`. |
 | `tests/unit/kicad/local_wiring/test_links.py` | **New.** `find_links`, `escape`, `route_links`. |
 | `tests/unit/kicad/local_wiring/local_wiring_cases.py` | **Modified.** `link_scene` builder and `assert_links_are_electrically_sound`. |
-| `tests/generation/wiring_fixtures.py` | **Modified.** Three new circuits. |
+| `tests/generation/wiring_fixtures.py` | **Modified.** Five new circuits — four in Task 5 (`hub_to_hub`, `link_past_power`, `link_shared_with_sheet`, `link_long_net_name`), one in Task 6 (`no_hub_horizontal`). |
 | `tests/generation/test_local_wiring_e2e.py` | **Modified.** Link-specific end-to-end assertions. |
 
 ---
@@ -582,17 +582,27 @@ git commit -m "feat: Orchestrate sheet-scope link routing"
   ```
   `power_symbol_origins` reads the `(at x y ...)` of each `(symbol ...)` whose `lib_id` starts with `power:`; `sheet_symbol_rects` reads each `(sheet ... (at x y) (size w h))` as `(x, y, x + w, y + h)`.
 
-- [ ] **Step 1: Add the three fixtures**
+- [ ] **Step 1: Add the four fixtures**
 
 In `tests/generation/wiring_fixtures.py`, each with a docstring saying what it is for, and each registered in `FIXTURES`:
 
 - `hub_to_hub` — the core case. `U1 = Regulator_Linear:AMS1117-3.3` with `VI←VIN` (power), `VO→MID`, `GND←GND` (power), and `C1` across `VIN`/`GND` as its power satellite. `U2 = Regulator_Linear:LM317_TO-220` with `VI←MID`, `VO→VOUT`, `ADJ←ADJ`, and `R1` (`VOUT`→`ADJ`), `R2` (`ADJ`→`GND`) as its divider satellites. `MID` is a two-pin signal net between two hubs that each own a group.
 - `link_past_power` — Review Focus 2. `J1 = Connector_Generic:Conn_01x04` with pin 1 → `GND` (power), pin 2 → `SIG`, pin 3 → `+5V` (power), pin 4 → `SPARE`. `J1` has no satellite, so it is a standalone item. `U1 = Regulator_Linear:AMS1117-3.3` with `VI←SIG`, `VO→VOUT`, `GND←GND`, plus `C1` across `VOUT`/`GND`. `SIG`'s escape out of `J1` pin 2 runs between the power symbols that will be drawn on pins 1 and 3.
 - `link_shared_with_sheet` — Review Focus 4 and 5. Same two hubs as `hub_to_hub`, with `MID` also passed into a child subcircuit (reuse the existing `load(vout, gnd)` child pattern from `two_sheet_shared`, called as `load(mid, gnd)`), so `MID` is wired on the root sheet *and* leaves it, and a sheet symbol competes for space between the two hubs.
+- `link_long_net_name` — the measured boundary of the escape budget, added by
+  controller ruling R13. Identical to `hub_to_hub` except the net between the
+  two hubs is named `lan9645_vdd_ah_3v3_sw` instead of `MID`. The item keepout
+  is sized for every connected pin's net-name label — including the label of
+  the pin being wired, which is suppressed precisely because it is being wired
+  — so this pin needs 36.83 mm to clear its own keepout against a `MAX_ESCAPE`
+  of 10.16 mm, and the link must fall back to labels. The fixture exists so
+  that boundary is tested and visible instead of a silent cliff; the spec's
+  future-work section records the fix (rebuild endpoint keepouts with the
+  linked pins' labels suppressed) and the full measurement.
 
 - [ ] **Step 2: Run the parameterised generation tests to see the fixtures fail**
 
-Run: `uv run pytest tests/generation/test_local_wiring_e2e.py tests/generation/test_local_wiring_erc.py -p no:env -q -k "hub_to_hub or link_past_power or link_shared_with_sheet"`
+Run: `uv run pytest tests/generation/test_local_wiring_e2e.py tests/generation/test_local_wiring_erc.py -p no:env -q -k "hub_to_hub or link_past_power or link_shared_with_sheet or link_long_net_name"`
 Expected: the new fixtures PASS here — they are valid circuits and label mode already handles them. This step establishes the baseline; record the pass count. If any fail, the fixture is malformed and must be fixed before continuing.
 
 - [ ] **Step 3: Add the geometry readers, then write the failing link-specific end-to-end tests**
@@ -628,11 +638,23 @@ def test_link_does_not_cross_a_sheet_symbol(tmp_path):
         for seg in wire_segments(proj.root_sch):
             assert not segment_intersects_rect(seg, rect)
 
+def test_long_net_name_link_falls_back_cleanly(tmp_path):
+    """The pin needs 36.83mm to clear its own keepout against MAX_ESCAPE of
+    10.16mm, because the keepout is still sized for the label this pin is
+    about to lose. The link must fall back to labels, and connectivity must
+    be identical to label mode -- a failed link is never a wrong wire."""
+    name = "lan9645_vdd_ah_3v3_sw"
+    proj = generate(FIXTURES["link_long_net_name"], tmp_path, draw_wires=True)
+    text = proj.root_sch.read_text()
+    assert len(re.findall(LABEL.format(name), text)) == 2   # both pins labelled
+    assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
+
 def test_label_mode_goldens_exist_for_the_new_fixtures():
     """A missing snapshot would silently exempt a fixture from the
     label-mode freeze that the golden comparison enforces."""
     golden = Path(__file__).parent / "golden"
-    for name in ("hub_to_hub", "link_past_power", "link_shared_with_sheet"):
+    for name in ("hub_to_hub", "link_past_power", "link_shared_with_sheet",
+                 "link_long_net_name"):
         assert (golden / name).is_dir()
 ```
 
@@ -644,10 +666,10 @@ Expected: FAIL — `MID` and `SIG` are still labels, and the golden directories 
 - [ ] **Step 5: Write the label-mode goldens for the three new fixtures**
 
 ```bash
-uv run python tests/generation/make_golden.py hub_to_hub link_past_power link_shared_with_sheet
+uv run python tests/generation/make_golden.py hub_to_hub link_past_power link_shared_with_sheet link_long_net_name
 git status --porcelain tests/generation/golden/
 ```
-Expected: exactly the three new directories appear; **no existing golden file is modified**. If an existing one changes, stop — something in Tasks 1-4 altered label mode.
+Expected: exactly the four new directories appear; **no existing golden file is modified**. If an existing one changes, stop — something in Tasks 1-4 altered label mode.
 
 - [ ] **Step 6: Record the pin counts and store the links result on the writer**
 
@@ -693,7 +715,7 @@ Expected: all PASS; `git status` shows no modification to any golden file.
 - [ ] **Step 11: Confirm ERC did not regress**
 
 Run: `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env -v`
-Expected: PASS for all 11 fixtures (wire-mode error count ≤ label-mode for each).
+Expected: PASS for all 12 fixtures (wire-mode error count ≤ label-mode for each).
 
 - [ ] **Step 12: Commit**
 
@@ -923,7 +945,7 @@ git commit -m "feat: Route links with a three-segment path when an L cannot fit"
 ## Done when
 
 - `uv run pytest tests/generation tests/unit/kicad/local_wiring -p no:env` is green.
-- `git status --porcelain tests/generation/golden/` lists only the four added fixture directories (`hub_to_hub`, `link_past_power`, `link_shared_with_sheet`, `no_hub_horizontal`) and modifies none of the eight that existed before.
-- `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env` is green for all 12 fixtures.
+- `git status --porcelain tests/generation/golden/` lists only the five added fixture directories (`hub_to_hub`, `link_past_power`, `link_shared_with_sheet`, `link_long_net_name`, `no_hub_horizontal`) and modifies none of the eight that existed before.
+- `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env` is green for all 13 fixtures.
 - `hub_to_hub`, `link_past_power`, `link_shared_with_sheet` and `no_hub_horizontal` show their link net as a wire with no pin label.
 - `no_hub` is still byte-identical between the two modes, for the reason recorded in Task 6's amendment: its parts' pins face into their own property text and no escape fits.

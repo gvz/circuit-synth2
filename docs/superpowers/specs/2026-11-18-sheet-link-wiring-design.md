@@ -215,6 +215,45 @@ other four touchpoints hold, with `wires.py` split rather than extended.
 
 ## Future work (explicitly not in this project)
 
+- **Suppressing the linked pin's own label from the escape budget.** Measured
+  during implementation, and the sharpest limitation this design ships with.
+  The escape must clear the item keepout, because the trunk carries no
+  exemption. The keepout is `symbol_rect(..., include_properties=True)`, sized
+  for every connected pin's net-name label — including the label of the very
+  pin being wired, which is suppressed precisely because it is being wired.
+  So a long net name inflates the escape distance past `MAX_ESCAPE` and the
+  link falls back to a label. Distance needed, by symbol and net name:
+
+  | symbol | pin faces | `"A"` | `"VOUT"` | `"SPI1_MOSI_3V3"` | `"lan9645_vdd_ah_3v3_sw"` |
+  |---|---|---|---|---|---|
+  | `Device:R` | up / down | 17.78 | 25.40 | 50.80 | 76.20 |
+  | `Device:C` | up / down | 16.51 | 24.13 | 48.26 | 74.93 |
+  | `Device:D` | left / right | 3.81 | 8.89 | 24.13 | 36.83 |
+  | `Conn_01x02`, `Conn_01x04` | left | 5.08 | 7.62 | 22.86 | 35.56 |
+  | `AMS1117`, `LM317` side pins | left / right | 3.81 | 8.89 | 24.13 | 36.83 |
+  | `AMS1117`, `LM317` pin 1 | down | 16.51 | 24.13 | 46.99 | 67.31 |
+
+  Against `MAX_ESCAPE = 8 * GRID = 10.16 mm`, only short-named horizontal pins
+  clear it. Raising the constant is not the fix: the worst horizontal case
+  (36.83 mm) exceeds the best vertical case (16.51 mm), so no single value
+  separates "should route" from "must not route" — a larger cap would start
+  routing wires through property text before it finished covering long-named
+  horizontal pins.
+
+  The fix is to rebuild the two endpoint items' keepouts with the linked pins'
+  labels suppressed (`layout.NO_LABEL`) once `find_links` has chosen them, so
+  the pipeline becomes detect, rebuild endpoint keepouts, route. That drops the
+  horizontal budget to about 3.81 mm independent of net-name length, against a
+  vertical floor of 16.51 mm — a clean gap the existing `MAX_ESCAPE` already
+  separates. It also makes the vertical-pin exclusion principled rather than
+  incidental: a vertically-drawn symbol's pins point into its own
+  Reference/Value/Footprint text, which is never suppressed, so those pins stay
+  correctly unroutable.
+
+  `link_long_net_name` in `tests/generation/wiring_fixtures.py` pins the current
+  boundary, asserting the fallback is clean rather than letting it be a silent
+  cliff.
+
 - Joining a remote pin onto a net's existing wire island (three-plus-pin
   nets across items). Needs a target point inside another item's reserved
   space and an approach corridor; the natural precondition is extending
