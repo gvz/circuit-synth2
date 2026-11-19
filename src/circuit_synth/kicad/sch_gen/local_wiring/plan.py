@@ -238,7 +238,7 @@ def route_sheet_links(
     Returns:
         The links and their combined `WiringResult`.
     """
-    keepouts = {key: item.keepout for key, item in items.items()}
+    keepouts = {key: items[key].keepout for key in sorted(items)}
     owner_of = {ref: key for key in sorted(items) for ref in sorted(items[key].refs)}
     extra_points: List[Tuple[Tuple[float, float], Optional[str]]] = [
         ((anchor.x, anchor.y), anchor.net)

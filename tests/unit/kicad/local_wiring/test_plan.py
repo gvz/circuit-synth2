@@ -325,3 +325,24 @@ def test_wired_pin_set_without_links_is_unchanged():
     routed = RoutedGroup(_dummy_group(), _dummy_layout(), wiring)
 
     assert wired_pin_set([routed]) == {("U1", "2"), ("R1", "1")}
+
+
+def test_route_sheet_links_builds_keepouts_in_sorted_key_order(monkeypatch):
+    # determinism: Router.blocked's rejection message depends on dict order
+    import circuit_synth.kicad.sch_gen.local_wiring.plan as plan_module
+
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+    captured = {}
+
+    class _RecordingRouter(Router):
+        def __init__(self, *args, **kwargs):
+            captured["keepouts"] = kwargs.get("keepouts")
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(plan_module, "Router", _RecordingRouter)
+
+    plan_module.route_sheet_links(links, items, placed, lib, nets, area, [], set())
+
+    assert list(captured["keepouts"]) == sorted(items)
