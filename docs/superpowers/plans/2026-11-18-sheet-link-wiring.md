@@ -706,62 +706,136 @@ git commit -m "feat: Draw wires for hub-to-hub nets across placement items"
 
 ## Task 6: Allow two-pin components as link endpoints
 
-This is the one task that intentionally changes an existing test: a sheet of passives with no hub stops being all-labels.
+> **Amended 2026-11-19, after Task 3.** The original Task 6 asserted that
+> `no_hub` (R1, R2, C1) would become wired. Measurement during Task 3 showed it
+> cannot, and the reason is structural rather than a bug — see the controller
+> ruling R11 in the ledger, reproduced here because it rewrites this task's
+> tests:
+>
+> The escape distance a pin needs to leave its own item's keepout, against
+> `MAX_ESCAPE = 8 * GRID = 10.16 mm`, measured with
+> `symbol_rect(..., include_properties=True)`:
+>
+> | Symbol | pin faces | needs | verdict |
+> |---|---|---|---|
+> | `Device:R`, `Device:C`, `Device:L` | up / down | 19.05–25.40 mm | **never escapes** |
+> | `Device:D` | left / right | 8.89 mm | escapes |
+> | `Connector_Generic:Conn_01x02` | left | 7.62 mm | escapes |
+> | `Connector_Generic:Conn_01x04` | left | 7.62 mm | escapes |
+> | `AMS1117` / `LM317` side pins | left / right | 8.89 mm | escapes |
+> | `AMS1117` / `LM317` pin 1 | down | 24.13 mm | never escapes |
+>
+> A vertically-drawn symbol's pins point straight into its own
+> Reference/Value/Footprint text, which the generator always draws
+> horizontally above and below the body. Raising `MAX_ESCAPE` past that
+> margin would route the wire *through* that text, which the spec lists as an
+> anti-goal. Rotating the part is an explicit non-goal.
+>
+> So the real discriminator is **pin orientation, not pin count**, and the
+> relaxation in this task is still worth making — it enables `Device:D`,
+> `Conn_01x02` and every other horizontally-drawn two-pin part. What changes
+> is the proof: `test_no_hub_identical_to_label_mode` **stays** (it is still
+> true, and now for a known reason), and a new fixture of horizontally-drawn
+> two-pin parts carries the new capability.
 
 **Files:**
 - Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/links.py`
 - Modify: `tests/unit/kicad/local_wiring/test_links.py`
-- Modify: `tests/generation/test_local_wiring_e2e.py:test_no_hub_identical_to_label_mode`
+- Modify: `tests/generation/wiring_fixtures.py`
+- Modify: `tests/generation/test_local_wiring_e2e.py`
 
 **Interfaces:** no signature changes.
 
-- [ ] **Step 1: Flip the two failing tests**
+- [ ] **Step 1: Add the `no_hub_horizontal` fixture**
+
+In `tests/generation/wiring_fixtures.py`, registered in `FIXTURES`:
+
+```python
+@circuit(name="no_hub_horizontal")
+def no_hub_horizontal():
+    """Two-pin parts whose pins face sideways, so links can reach them.
+
+    Same shape as no_hub, but Device:D is drawn horizontally: pin 1 faces
+    left and pin 2 faces right, so each pin escapes its own keepout in
+    8.89 mm (under MAX_ESCAPE), where Device:R's vertical pins would need
+    21.59 mm and never escape. No component has three pins, so group
+    inference produces nothing and every part is its own placement item --
+    which is exactly the situation the endpoint relaxation is for.
+    """
+    a, mid, gnd = Net("A"), Net("MID"), Net("GND")
+    d1 = Component(symbol="Device:D", ref="D1",
+                   footprint="Diode_SMD:D_0603_1608Metric")
+    d2 = Component(symbol="Device:D", ref="D2",
+                   footprint="Diode_SMD:D_0603_1608Metric")
+    d1[1] += a
+    d1[2] += mid
+    d2[1] += mid
+    d2[2] += gnd
+```
+
+`MID` is the link: two pins, on two refs of two pins each, in two different
+items. `A` has one pin and `GND` is a power net, so neither is a candidate.
+
+- [ ] **Step 2: Flip the unit test and add the end-to-end test**
 
 In `test_links.py`, replace `test_two_pin_component_is_not_a_link_endpoint` with:
 
 ```python
 def test_two_pin_component_is_a_link_endpoint():
-    # pin_counts={"R1": 2, "C1": 2}, each its own item
-    assert find_links(...) == [Link("A", PinRef("C1", "1"), PinRef("R1", "1"))]
+    # pin_counts={"D1": 2, "D2": 2}, each its own item
+    assert find_links(...) == [Link("MID", PinRef("D1", "2"), PinRef("D2", "1"))]
 ```
 
-In `test_local_wiring_e2e.py`, replace `test_no_hub_identical_to_label_mode` with:
+In `test_local_wiring_e2e.py`, **keep** `test_no_hub_identical_to_label_mode`
+and extend its docstring to say why it still holds after the relaxation
+(`Device:R`/`Device:C` pins face up and down into their own property text, so
+no escape fits inside `MAX_ESCAPE`; the relaxation changes which *components*
+qualify, not which *geometry* is routable). Then add:
 
 ```python
-def test_no_hub_gets_links_between_passives(tmp_path):
-    """no_hub has no hub, so group routing produces nothing; its two-pin
-    signal nets A and B each join two separately placed passives, which is
-    exactly what the link pass is for."""
-    proj = generate(FIXTURES["no_hub"], tmp_path, draw_wires=True)
+def test_horizontal_two_pin_parts_get_linked(tmp_path):
+    """D1 and D2 have two pins each, so before the endpoint relaxation
+    neither qualified. Their pins face sideways, so unlike no_hub's
+    resistors they can actually escape their keepouts."""
+    proj = generate(FIXTURES["no_hub_horizontal"], tmp_path, draw_wires=True)
     text = proj.root_sch.read_text()
     assert text.count("(wire") >= 1
+    assert not re.search(LABEL.format("MID"), text)
     assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
 ```
 
-- [ ] **Step 2: Run to verify they fail**
+- [ ] **Step 3: Write the label-mode golden for the new fixture**
 
-Run: `uv run pytest tests/unit/kicad/local_wiring/test_links.py tests/generation/test_local_wiring_e2e.py -p no:env -v -k "two_pin_component or no_hub"`
-Expected: FAIL — `find_links` still requires `HUB_MIN_PINS`, and `no_hub` still emits no wire.
+```bash
+uv run python tests/generation/make_golden.py no_hub_horizontal
+git status --porcelain tests/generation/golden/
+```
+Expected: one new directory; **no existing golden file modified**.
 
-- [ ] **Step 3: Relax the endpoint floor**
+- [ ] **Step 4: Run to verify the two new tests fail**
 
-In `find_links`, change the endpoint pin-count rule from `>= HUB_MIN_PINS` to `>= SATELLITE_PINS`, and update the function's docstring and the module docstring: the floor exists only to exclude refs with unusable pin data, and two different items is what keeps the group router's cases out.
+Run: `uv run pytest tests/unit/kicad/local_wiring/test_links.py tests/generation/test_local_wiring_e2e.py -p no:env -v -k "two_pin_component or horizontal"`
+Expected: FAIL — `find_links` still requires `HUB_MIN_PINS`, so `MID` is not a link and no wire is emitted.
 
-- [ ] **Step 4: Run to verify they pass, then the whole suite**
+- [ ] **Step 5: Relax the endpoint floor**
+
+In `find_links`, change the endpoint pin-count rule from `>= HUB_MIN_PINS` to `>= SATELLITE_PINS`. Update the function docstring and the module docstring: the floor exists only to exclude refs with unusable pin data, and "two different items" is what keeps the group router's cases out. Reword the comment that currently claims the change is "one line" — black wraps the condition, so both occurrences sit on separate physical lines.
+
+- [ ] **Step 6: Run to verify they pass, then the whole suite**
 
 ```bash
 uv run pytest tests/unit/kicad/local_wiring/test_links.py tests/generation/test_local_wiring_e2e.py -p no:env -v
 uv run pytest tests/generation tests/unit/kicad/local_wiring -p no:env -q
 git status --porcelain tests/generation/golden/
 ```
-Expected: all PASS; goldens unmodified (label mode is untouched by this change).
+Expected: all PASS, including the retained `test_no_hub_identical_to_label_mode`; no existing golden modified.
 
-- [ ] **Step 5: Confirm ERC improved or held on `no_hub`**
+- [ ] **Step 7: Confirm ERC held on the new fixture and on `no_hub`**
 
-Run: `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env -v -k no_hub`
-Expected: PASS. `no_hub` was 5 errors in both modes before this task; it must not rise.
+Run: `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env -v -k "no_hub or horizontal"`
+Expected: PASS. Wire mode must not report more errors than label mode for either.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
 git add src/circuit_synth/kicad/sch_gen/local_wiring/links.py tests/
@@ -849,6 +923,7 @@ git commit -m "feat: Route links with a three-segment path when an L cannot fit"
 ## Done when
 
 - `uv run pytest tests/generation tests/unit/kicad/local_wiring -p no:env` is green.
-- `git status --porcelain tests/generation/golden/` lists only the three added fixture directories.
-- `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env` is green for all 11 fixtures.
-- `hub_to_hub`, `link_past_power` and `link_shared_with_sheet` show their link net as a wire with no pin label, and `no_hub` emits at least one wire.
+- `git status --porcelain tests/generation/golden/` lists only the four added fixture directories (`hub_to_hub`, `link_past_power`, `link_shared_with_sheet`, `no_hub_horizontal`) and modifies none of the eight that existed before.
+- `uv run pytest tests/generation/test_local_wiring_erc.py -p no:env` is green for all 12 fixtures.
+- `hub_to_hub`, `link_past_power`, `link_shared_with_sheet` and `no_hub_horizontal` show their link net as a wire with no pin label.
+- `no_hub` is still byte-identical between the two modes, for the reason recorded in Task 6's amendment: its parts' pins face into their own property text and no escape fits.
