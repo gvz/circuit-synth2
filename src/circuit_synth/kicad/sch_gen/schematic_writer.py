@@ -1236,14 +1236,16 @@ class SchematicWriter:
         their pin positions would be wrong; the keepout is what puts their
         pins out of a link's reach.
 
-        Does nothing (leaving ``self._wiring_links`` at ``None``) when no
-        group was planned, since group placement is what defines the items.
+        Does nothing (leaving ``self._wiring_links`` at ``None``) when the
+        sheet has no resolvable net connectivity. Standalone components and
+        child sheets are placement items whether or not a group exists, so
+        this must not key off group planning.
 
         Args:
             placement_map: Text-flow result, item key -> (center_x, center_y).
             reserved: Text-flow cell size per item key, (width, height).
         """
-        if not self._wiring_planned:
+        if not self._wiring_nets:
             return
 
         group_of: Dict[str, wiring_plan.RoutedGroup] = {
