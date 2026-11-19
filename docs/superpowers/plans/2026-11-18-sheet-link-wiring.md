@@ -762,11 +762,67 @@ git commit -m "feat: Draw wires for hub-to-hub nets across placement items"
 
 **Files:**
 - Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/links.py`
+- Modify: `src/circuit_synth/kicad/sch_gen/schematic_writer.py` (one guard — see Step 0)
+- Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/plan.py` (formatting only — Step 0b)
+- Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/wires.py` (import order only — Step 0b)
 - Modify: `tests/unit/kicad/local_wiring/test_links.py`
 - Modify: `tests/generation/wiring_fixtures.py`
 - Modify: `tests/generation/test_local_wiring_e2e.py`
 
 **Interfaces:** no signature changes.
+
+- [ ] **Step 0: Fix the guard that makes this task's fixture impossible (controller ruling R18)**
+
+`SchematicWriter._route_sheet_links` opens with:
+
+```python
+if not self._wiring_planned:
+    return
+```
+
+with a docstring line saying it does nothing "when no group was planned, since
+group placement is what defines the items". That is wrong, and it is a defect in
+this plan's own Task 5 text, which mandated the guard. A sheet can have **zero
+groups and still have linkable items**: `groups.py` only emits a `Group` for a
+hub with at least one satellite (`HUB_MIN_PINS = 3`, plus `if not members:
+continue`), so a sheet of two-pin parts — exactly `no_hub_horizontal` — plans no
+group at all and returns early, and no link is ever attempted.
+
+The data the method needs does not depend on groups: `_plan_local_wiring()` runs
+whenever `draw_wires` is set (`schematic_writer.py:902-904`), independently of
+whether any group results, so `_wiring_lib`, `_wiring_nets` and
+`_wiring_pin_counts` are already populated. Change the guard to key off the net
+data instead:
+
+```python
+if not self._wiring_nets:
+    return
+```
+
+and correct the docstring line to say it does nothing when the sheet has no
+resolvable net connectivity. Standalone components and child sheets are items
+whether or not a group exists.
+
+- [ ] **Step 0b: Clear the two formatting-gate violations (controller ruling R19)**
+
+`black` and `isort` were not installed in the subagent sandboxes for Tasks 1-5,
+so those gates were hand-checked and two real violations landed. Run them and
+commit the result as its own commit, before the feature work:
+
+```bash
+uv run black src/circuit_synth/kicad/sch_gen/local_wiring/ tests/generation/ tests/unit/kicad/local_wiring/
+uv run isort src/circuit_synth/kicad/sch_gen/local_wiring/ tests/generation/ tests/unit/kicad/local_wiring/
+uv run pytest tests/generation tests/unit/kicad/local_wiring -p no:env -q
+```
+
+Expected: `black` reformats one comprehension in `plan.py::route_sheet_links`;
+`isort` reorders the `from .router import ...` block in `wires.py`. Nothing else
+should change — if either tool wants to touch a file this plan did not create or
+modify, stop and report it rather than committing a sweep. The suite must stay
+green afterwards, and `git status --porcelain tests/generation/golden/` empty.
+
+`ruff` is **not installed in the project environment at all**, so that gate
+cannot be run here. Do not add it; note it in your report.
 
 - [ ] **Step 1: Add the `no_hub_horizontal` fixture**
 
@@ -859,7 +915,19 @@ Expected: PASS. Wire mode must not report more errors than label mode for either
 
 - [ ] **Step 8: Commit**
 
+Three commits, in this order, so the guard fix and the formatting sweep stay
+separable from the feature:
+
 ```bash
+# Step 0b
+git add src/circuit_synth/kicad/sch_gen/local_wiring/plan.py src/circuit_synth/kicad/sch_gen/local_wiring/wires.py
+git commit -m "style: Apply black and isort to the local_wiring package"
+
+# Step 0
+git add src/circuit_synth/kicad/sch_gen/schematic_writer.py
+git commit -m "fix: Route sheet links on sheets that plan no group"
+
+# Steps 1-7
 git add src/circuit_synth/kicad/sch_gen/local_wiring/links.py tests/
 git commit -m "feat: Allow two-pin components as link endpoints"
 ```
