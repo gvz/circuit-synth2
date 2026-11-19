@@ -20,15 +20,17 @@ from .groups import Group, NetInfo, PinRef, pin_sort_key
 from .layout import GroupLayout
 from .router import (
     LabelAnchor,
+)
+from .router import Router as _Router
+from .router import (
     Segment,
     WiringResult,
-    body_rect,
     _ends,
     _interior,
     _on_grid,
     _same,
+    body_rect,
 )
-from .router import Router as _Router
 from .router import junctions as _junctions
 from .router import nearest_on as _nearest_on
 from .router import paths as _paths
