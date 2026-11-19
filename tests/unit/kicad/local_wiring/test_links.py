@@ -167,10 +167,26 @@ MID_LINK = Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))
 BLOCKED_LINK = Link("MID", PinRef("U1", "2"), PinRef("U3", "3"))
 
 
-def _router(scene, paper="A3") -> Router:
+class _RecordingRouter(Router):
+    """The real router, recording every ``try_path`` call before running it.
+
+    Nothing is stubbed: each call is appended to ``calls`` and then handed to
+    ``Router.try_path``, so the routing under observation is the real one.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.calls: list[tuple[list, str, tuple[str, ...]]] = []
+
+    def try_path(self, points, net, exempt=()) -> bool:
+        self.calls.append((list(points), net, tuple(exempt)))
+        return super().try_path(points, net, exempt)
+
+
+def _router(scene, paper="A3", cls=Router) -> Router:
     """Router over a whole link scene, keyed the way the sheet pass builds it."""
     placed, lib, nets, items = scene
-    return Router(
+    return cls(
         placed,
         lib,
         nets,
@@ -178,6 +194,11 @@ def _router(scene, paper="A3") -> Router:
         keepouts={key: item.keepout for key, item in items.items()},
         owner_of={ref: key for key in sorted(items) for ref in sorted(items[key].refs)},
     )
+
+
+def _exempt_per_leg(router: _RecordingRouter, net: str) -> list:
+    """The ``exempt`` argument of every leg ``route_links`` tried for ``net``."""
+    return [exempt for _, leg_net, exempt in router.calls if leg_net == net]
 
 
 def _adjacent_scene(gap=15.0):
@@ -260,6 +281,33 @@ def test_the_escape_leg_needs_its_items_exemption():
     leg = Segment(pin_pt[0], pin_pt[1], esc[0], esc[1], "MID")
     assert "keepout U1_U1" in router.blocked(leg, [pin_pt, esc])
     assert router.blocked(leg, [pin_pt, esc], exempt=["U1_U1"]) is None
+
+
+def test_only_the_escape_legs_are_exempt_from_their_own_item():
+    # observed on a real routing run: the first leg may enter the item its own
+    # pin sits in, the last leg the other one, and the trunk leg neither
+    scene = _adjacent_scene()
+    _, _, _, items = scene
+    router = _router(scene, cls=_RecordingRouter)
+    result = route_links(router, [MID_LINK], items, NEVER)
+    assert result.wired_pins == {PinRef("U1", "2"), PinRef("U2", "3")}
+    assert _exempt_per_leg(router, "MID") == [("U1_U1",), (), ("U2_U1",)]
+
+
+def test_a_bend_adds_one_more_unexempt_trunk_leg(monkeypatch):
+    # the same rule with a corner in the trunk: two unexempt legs, not one
+    monkeypatch.setattr(links_module, "MAX_LINK_LENGTH", 120.0)
+    scene = crossing_link_scene()
+    _, _, _, items = scene
+    router = _router(scene, cls=_RecordingRouter)
+    links = [
+        Link("CROSS", PinRef("U1", "1"), PinRef("U2", "4")),
+        Link("DOWN", PinRef("U2", "1"), PinRef("U3", "1")),
+    ]
+    result = route_links(router, links, items, NEVER)
+    assert len(result.wired_pins) == 4
+    assert _exempt_per_leg(router, "CROSS") == [("U1_U1",), (), ("U2_U1",)]
+    assert _exempt_per_leg(router, "DOWN") == [("U2_U1",), (), (), ("U3_U1",)]
 
 
 def test_link_between_adjacent_items_is_wired():
