@@ -297,6 +297,21 @@ def paths(p: Point, q: Point) -> List[List[Point]]:
     return [[p, (q[0], p[1]), q], [p, (p[0], q[1]), q]]
 
 
+def path_length(points: List[Point]) -> float:
+    """Return the total Manhattan length of a polyline.
+
+    Args:
+        points: Polyline points in order; fewer than two points is zero length.
+
+    Returns:
+        The sum of the Manhattan distances between consecutive points. Every
+        leg of a routed path is axis-aligned, so this is its wire length.
+    """
+    return float(
+        sum(abs(q[0] - p[0]) + abs(q[1] - p[1]) for p, q in zip(points, points[1:]))
+    )
+
+
 def nearest_on(p: Point, seg: Segment) -> Point:
     x = min(max(p[0], min(seg.x1, seg.x2)), max(seg.x1, seg.x2))
     y = min(max(p[1], min(seg.y1, seg.y2)), max(seg.y1, seg.y2))

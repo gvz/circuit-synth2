@@ -10,19 +10,41 @@ owns (`routed_nets`), plus which placement item each component landed in
 pass, which only sees connectivity, not layout or routing outcome. That is
 why link detection is a separate module and does not touch `groups.py`.
 
-This module is the detection half only: `find_links` is pure set logic
-over nets, placement items and pin counts. It returns candidate `Link`s;
-it draws no geometry and reserves no routing decision.
+Detection (`find_links`) is pure set logic over nets, placement items and
+pin counts; it draws no geometry. Routing (`route_links`) then wires each
+candidate as a straight *escape* stub out of each pin plus a *trunk*
+between the two escape points with at most one bend. That needs no
+autorouter because `place_with_text_flow` leaves 15 mm between item
+cells: the space between items is empty but for other links. Every
+candidate segment is collision-checked, a wire may only enter the keepout
+of the item its own pin sits in (the space the suppressed label would have
+taken), and anything not provably clear falls back to a net label.
 """
 
 import logging
+import math
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, Iterable, List, Set
+from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
-from .geometry import Rect
+from .geometry import GRID, Rect, pin_outward, snap
 from .groups import HUB_MIN_PINS, NetInfo, PinRef, pin_sort_key
+from .layout import CLEARANCE, _lib_pin
+from .router import (
+    LabelAnchor,
+    Point,
+    Router,
+    WiringResult,
+    junctions,
+    path_length,
+    paths,
+    place_label,
+)
 
 logger = logging.getLogger(__name__)
+
+MAX_ESCAPE: float = 8 * GRID  # 10.16 mm from a pin to its escape point
+MAX_LINK_LENGTH: float = 60.0  # mm, total Manhattan length of one link
+_EPS: float = 1e-6
 
 
 @dataclass(frozen=True)
@@ -159,3 +181,221 @@ def find_links(
     links.sort(key=lambda link: link.net)
     logger.info("Detected %d sheet-scope links", len(links))
     return links
+
+
+def usable_area(paper_size: str) -> Rect:
+    """Return the routable area of a sheet, the box text flow places items in.
+
+    Args:
+        paper_size: Sheet name, for example ``"A3"``.
+
+    Returns:
+        The sheet's usable area. An unknown name falls back to A4, the
+        smallest sheet, so wiring stays inside whatever sheet is in use.
+    """
+    from circuit_synth.kicad.schematic.text_flow_placement import SHEET_SIZES
+
+    sheets = {sheet.name: sheet for sheet in SHEET_SIZES}
+    sheet = sheets.get(paper_size)
+    if sheet is None:
+        logger.warning(
+            "Unknown paper size %s; using A4 as the routable area", paper_size
+        )
+        sheet = sheets["A4"]
+    return Rect(sheet.min_x, sheet.min_y, sheet.max_x, sheet.max_y)
+
+
+def escape(
+    router: Router, pin: PinRef, item: LinkItem
+) -> Optional[Tuple[Point, Point]]:
+    """Return a pin's point and the point where its wire leaves its item.
+
+    The escape point is the first grid point at least ``CLEARANCE`` beyond
+    the item's keepout edge, straight out along the pin's outward direction.
+    That first leg occupies the space the suppressed net label would have
+    taken, which is why the caller exempts the item's own keepout for it.
+
+    Args:
+        router: Router holding the placement, so pin points and rotations.
+        pin: The link endpoint.
+        item: The placement item the pin's component sits in.
+
+    Returns:
+        ``(pin point, escape point)``, or ``None`` when the pin is not placed
+        or leaving the item would take more than ``MAX_ESCAPE``.
+    """
+    point = router.pin_point.get(pin)
+    member = router.placed.get(pin.ref)
+    if point is None or member is None:
+        logger.debug("Pin %s/%s is not placed; no escape", pin.ref, pin.pin)
+        return None
+    dx, dy = pin_outward(member.rotation, _lib_pin(router.lib[pin.ref], pin.pin))
+    if dx:
+        edge = item.keepout.x2 if dx > 0 else item.keepout.x1
+        gap = (edge - point[0]) * dx
+    else:
+        edge = item.keepout.y2 if dy > 0 else item.keepout.y1
+        gap = (edge - point[1]) * dy
+    steps = math.ceil(round((max(gap, 0.0) + CLEARANCE) / GRID, 6))
+    length = steps * GRID
+    if length > MAX_ESCAPE + _EPS:
+        logger.debug(
+            "Pin %s/%s needs %.2f mm to leave %s; over MAX_ESCAPE",
+            pin.ref,
+            pin.pin,
+            length,
+            item.key,
+        )
+        return None
+    return point, (snap(point[0] + dx * length), snap(point[1] + dy * length))
+
+
+def _try_link(
+    router: Router,
+    link: Link,
+    ends: Tuple[Tuple[Point, Point], Tuple[Point, Point]],
+    keys: Tuple[str, str],
+) -> bool:
+    """Add one link's wires, all or nothing.
+
+    Each candidate trunk is tried as a whole polyline: pin, escape point,
+    at most one bend, escape point, pin. Only the first leg may enter the
+    first pin's item and only the last leg the second pin's; a trunk leg
+    gets no exemption at all. Legs are added one at a time so that each may
+    join the previous one at their shared point, and a candidate that fails
+    part way through is rolled back to where it started.
+
+    Args:
+        router: Router to add the wires to.
+        link: The link being routed.
+        ends: ``escape`` results for ``link.a`` and ``link.b``.
+        keys: Item keys of ``link.a`` and ``link.b``, in that order.
+
+    Returns:
+        True if one candidate was added in full.
+    """
+    (pin_a, esc_a), (pin_b, esc_b) = ends
+    for trunk in paths(esc_a, esc_b):
+        full = [pin_a, esc_a, *trunk[1:-1], esc_b, pin_b]
+        length = path_length(full)
+        if length > MAX_LINK_LENGTH + _EPS:
+            logger.debug(
+                "Link %s path of %.2f mm is over MAX_LINK_LENGTH", link.net, length
+            )
+            continue
+        exempt: List[Tuple[str, ...]] = [(keys[0],)]
+        exempt += [()] * (len(full) - 3)  # the trunk legs
+        exempt += [(keys[1],)]
+        mark = len(router.segments)
+        if all(
+            router.try_path([p, q], link.net, allowed)
+            for (p, q), allowed in zip(zip(full, full[1:]), exempt)
+        ):
+            logger.debug("Link %s routed in %.2f mm", link.net, length)
+            return True
+        del router.segments[mark:]  # a partly added candidate leaves nothing
+    return False
+
+
+def _unwire(router: Router, net: str, start: int, routed: List[Link]) -> None:
+    """Take back the wiring of one link net, leaving the router's own wires.
+
+    Args:
+        router: Router to remove the wires from.
+        net: Net name to unwire.
+        start: Index ``route_links`` found the router at; segments before it
+            came from group routing and are never touched.
+        routed: Links wired so far, to find the pins to unwire.
+    """
+    router.segments = router.segments[:start] + [
+        seg for seg in router.segments[start:] if seg.net != net
+    ]
+    for link in routed:
+        if link.net == net:
+            router.wired.discard(link.a)
+            router.wired.discard(link.b)
+
+
+def route_links(
+    router: Router,
+    links: List[Link],
+    items: Dict[str, LinkItem],
+    needs_label: Callable[[str], bool],
+) -> WiringResult:
+    """Route sheet-scope links across the open sheet, in the order given.
+
+    Each link is wired as a straight escape stub out of each of its two pins
+    plus a trunk between the two escape points with at most one bend. A link
+    that cannot be wired in full changes nothing, so its pins fall back to
+    labels as in label mode. The router may arrive pre-seeded with the group
+    wires: only segments this call adds are returned, and a failed link
+    leaves the segments it arrived with untouched.
+
+    Args:
+        router: Router over the whole sheet, with one keepout per item.
+        links: Link candidates, in routing order (``find_links`` sorts them
+            by net name, so an earlier net wins a contested corridor).
+        items: Placement items by key.
+        needs_label: Whether a net connects beyond these two pins (other
+            pins on the sheet, parent or child sheets) and so still needs
+            one label. A link whose label cannot be placed is not wired.
+
+    Returns:
+        The segments added, the junctions they imply, the pins wired and one
+        label anchor per wired link net that needs a label.
+    """
+    owner = {ref: key for key in sorted(items) for ref in sorted(items[key].refs)}
+    start = len(router.segments)
+    routed: List[Link] = []
+    for link in links:
+        key_a = owner.get(link.a.ref)
+        key_b = owner.get(link.b.ref)
+        if key_a is None or key_b is None:
+            logger.warning(
+                "Link %s: an endpoint is in no placement item; left to labels",
+                link.net,
+            )
+            continue
+        end_a = escape(router, link.a, items[key_a])
+        end_b = escape(router, link.b, items[key_b])
+        if end_a is None or end_b is None:
+            logger.warning(
+                "Link %s: a pin cannot leave its item; left to labels", link.net
+            )
+            continue
+        if not _try_link(router, link, (end_a, end_b), (key_a, key_b)):
+            logger.warning("Link %s: no clear path; left to labels", link.net)
+            continue
+        router.wired.update((link.a, link.b))
+        routed.append(link)
+
+    labels: List[LabelAnchor] = []
+    for net in list(dict.fromkeys(link.net for link in routed)):
+        if not needs_label(net):
+            continue
+        found = place_label(router, net)
+        if found is None:
+            logger.info("No room for a label on %s; link left unwired", net)
+            _unwire(router, net, start, routed)
+            routed = [link for link in routed if link.net != net]
+            continue
+        stub, anchor = found
+        router.segments.append(stub)
+        labels.append(anchor)
+
+    segments = router.segments[start:]
+    result = WiringResult(
+        segments,
+        junctions(segments, set(router.pin_point.values())),
+        set(router.wired),
+        labels,
+    )
+    logger.info(
+        "Routed %d of %d sheet-scope links: %d segments, %d junctions, %d labels",
+        len(routed),
+        len(links),
+        len(segments),
+        len(result.junctions),
+        len(labels),
+    )
+    return result

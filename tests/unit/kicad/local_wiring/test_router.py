@@ -12,7 +12,11 @@ import pytest
 from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect
 from circuit_synth.kicad.sch_gen.local_wiring.layout import Placed
-from circuit_synth.kicad.sch_gen.local_wiring.router import Router, Segment
+from circuit_synth.kicad.sch_gen.local_wiring.router import (
+    Router,
+    Segment,
+    path_length,
+)
 
 R = "Device:R"
 
@@ -88,3 +92,12 @@ def test_try_path_passes_exempt_through_to_blocked(router: Router) -> None:
 def test_area_message_names_the_routable_area(router: Router) -> None:
     seg = Segment(-127.0, -127.0, -114.3, -127.0, "SIG")
     assert "routable area" in router.blocked(seg, [])
+
+
+def test_path_length_sums_the_legs() -> None:
+    points = [(0.0, 0.0), (10.16, 0.0), (10.16, -5.08)]
+    assert path_length(points) == pytest.approx(15.24)
+
+
+def test_path_length_of_a_single_point_is_zero() -> None:
+    assert path_length([(2.54, 2.54)]) == 0.0
