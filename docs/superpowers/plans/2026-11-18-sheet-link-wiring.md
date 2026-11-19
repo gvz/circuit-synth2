@@ -936,7 +936,28 @@ git commit -m "feat: Allow two-pin components as link endpoints"
 
 ## Task 7: Z-paths for parallel escape directions
 
-Droppable. Adds reach where an L is geometrically impossible — both pins facing the same way, so one escape point sits beyond its own item.
+> **Promoted from droppable to load-bearing, 2026-11-19.** Three independent
+> fixtures hit the same wall during Tasks 5 and 6: `TextFlowPlacer` sorts
+> placement items by descending cell area and ignores connectivity entirely, so
+> which side of the gap each item lands on is decided by bbox area — which is in
+> turn driven by **net-name length**, since a cell's width grows with the longest
+> net name attached to it. When the ordering puts both of a link's pins facing
+> *away* from the gap, the only L-shaped candidate has to re-cross both keepouts
+> and the link falls back to labels. Measured instances: `hub_to_hub` and
+> `link_past_power` at 121.92 mm (Task 5, worked around by swapping which
+> regulator is `U1`), and `no_hub_horizontal` at 66.04 mm (Task 6, worked around
+> by making all three net names the same length).
+>
+> Raising `MAX_LINK_LENGTH` cannot fix any of them — the trunk carries no keepout
+> exemption, so a longer path is rejected for entering a keepout rather than for
+> length. A Z-path routes *around* an item, outside its keepout, which is exactly
+> this case. So this task is the real mitigation for the limitation, not an
+> optional extra: without it the feature fires or does not fire for reasons a
+> user cannot predict or control.
+>
+> Two carried items are folded in below: a test that the away-facing case now
+> routes (Step 1b), and the trunk-exemption test that only this task's geometry
+> can express (Step 1c).
 
 **Files:**
 - Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/router.py`
@@ -983,28 +1004,87 @@ def test_link_between_same_facing_pins_routes_around():
     assert_links_are_electrically_sound(result, placed, lib, nets, items)
 ```
 
+- [ ] **Step 1b: Pin the away-facing case end to end**
+
+`test_link_between_same_facing_pins_routes_around` above covers it at the unit
+level. Add one generation-level test to `tests/generation/test_local_wiring_e2e.py`
+proving the mitigation reaches real output, using the shape Task 6 measured:
+
+```python
+def test_link_routes_when_placement_faces_the_pins_apart(tmp_path):
+    """no_hub_horizontal's net names are all three characters so the cells tie
+    and D1 lands left of D2, which is what lets MID's pins face each other.
+    Rename one net and text-flow reorders the items, turning MID into the
+    away-facing case -- which is what Z-paths exist to route. Before Z-paths
+    this fell back to labels at a measured 66.04 mm."""
+    proj = generate(FIXTURES["no_hub_reversed"], tmp_path, draw_wires=True)
+    text = proj.root_sch.read_text()
+    assert text.count("(wire") >= 1
+    assert not re.search(LABEL.format("MID"), text)
+    assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
+```
+
+Add the matching fixture to `tests/generation/wiring_fixtures.py`, registered in
+`FIXTURES`: `no_hub_reversed` is `no_hub_horizontal` with its `VIN` net renamed
+back to `A`, which is exactly the one-character name that made D2 sort ahead of
+D1. Its docstring should say that it is the deliberate inverse of
+`no_hub_horizontal` and cite the 66.04 mm measurement. Write its label-mode
+golden with `make_golden.py` as the other fixtures do.
+
+If the away-facing case still cannot route after Z-paths, **do not delete or
+weaken this test** — report the measured path length and candidate rejections
+and the controller will rule.
+
+- [ ] **Step 1c: Pin the trunk-leg exemption rule, which only this task's geometry can express**
+
+An earlier review found that "trunk legs get no keepout exemption" is correctly
+implemented but that no scene could discriminate it: in every wired scene up to
+now, no candidate trunk ever *wanted* to enter one of its own items' keepouts,
+so widening the exemption changed no routed geometry. A Z-path around an
+away-facing item is the first geometry where that is false.
+
+Tighten `assert_links_are_electrically_sound`'s keepout check in
+`tests/unit/kicad/local_wiring/local_wiring_cases.py`: classify a segment that
+has a pin point as one of its endpoints as an *escape* leg, allow it into its
+own item's keepout only, and require every **other** segment of the net to
+intersect **no** keepout at all. Then confirm the discrimination by mutation:
+widen `_try_link`'s exempt vector so every leg gets both keys, run the link
+tests, and record which tests fail. At least one must. Revert the mutation.
+
 - [ ] **Step 2: Run to verify they fail**
 
 Run: `uv run pytest tests/unit/kicad/local_wiring/test_router.py tests/unit/kicad/local_wiring/test_links.py -p no:env -v -k "z_paths or same_facing"`
 Expected: FAIL — `z_paths` undefined; the same-facing link falls back.
+Also run the new generation test and expect FAIL (the link still falls back):
+`uv run pytest tests/generation/test_local_wiring_e2e.py -p no:env -v -k faces_the_pins_apart`
 
 - [ ] **Step 3: Implement `z_paths` and use it in `route_links`**
 
 In `route_links`, when every `paths()` candidate is rejected, try `z_paths(ea[1], eb[1], crossbars)` where `crossbars` is, for each of the two owning items' keepouts, the grid coordinate `CLEARANCE + GRID` outside its top, bottom, left and right edge, plus the midpoint of the two escape points on each axis — sorted and de-duplicated. Same `MAX_LINK_LENGTH` cap and same all-or-nothing rollback.
+
+- [ ] **Step 3b: Close the one carried documentation gap**
+
+`router.py`'s `nearest_on` has no docstring, against the global "docstrings on
+every public function" constraint. It was deliberately left alone during the
+behaviour-preserving extraction in Task 1; this task already edits `router.py`,
+so add a one-line Google-style docstring now.
 
 - [ ] **Step 4: Run to verify they pass, then the whole suite**
 
 ```bash
 uv run pytest tests/unit/kicad/local_wiring -p no:env -v
 uv run pytest tests/generation tests/unit/kicad/local_wiring -p no:env -q
+uv run black --check src/circuit_synth/kicad/sch_gen/local_wiring/ tests/generation/ tests/unit/kicad/local_wiring/
+uv run isort --check-only src/circuit_synth/kicad/sch_gen/local_wiring/ tests/generation/ tests/unit/kicad/local_wiring/
 git status --porcelain tests/generation/golden/
 ```
-Expected: all PASS; goldens unmodified.
+Expected: all PASS; `black` and `isort` clean; the only golden change is the
+added `no_hub_reversed/` directory, with no existing golden modified.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/circuit_synth/kicad/sch_gen/local_wiring/ tests/unit/kicad/local_wiring/
+git add src/circuit_synth/kicad/sch_gen/local_wiring/ tests/
 git commit -m "feat: Route links with a three-segment path when an L cannot fit"
 ```
 
