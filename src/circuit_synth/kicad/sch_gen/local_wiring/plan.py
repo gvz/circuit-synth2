@@ -9,8 +9,19 @@ import logging
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from .geometry import Rect
 from .groups import Group, NetInfo, PinRef, infer_groups
-from .layout import GroupLayout, layout_group, translate
+from .layout import GroupLayout, Placed, layout_group, translate
+from .links import (
+    Link,
+    LinkItem,
+    cell_rect,
+    find_links,
+    link_item,
+    route_links,
+    usable_area,
+)
+from .router import Router
 from .wires import WiringResult, route_group
 
 logger = logging.getLogger(__name__)
@@ -41,6 +52,14 @@ class RoutedGroup:
 
     group: Group
     layout: GroupLayout
+    wiring: WiringResult
+
+
+@dataclass
+class RoutedLinks:
+    """Sheet-scope links and their combined wiring, in sheet coordinates."""
+
+    links: List[Link]
     wiring: WiringResult
 
 
@@ -162,21 +181,133 @@ def route_groups(
     return routed
 
 
-def wired_pin_set(routed: List[RoutedGroup]) -> Set[Tuple[str, str]]:
-    """All (ref, pin number) pairs connected by wires on the sheet."""
-    return {(p.ref, p.pin) for r in routed for p in r.wiring.wired_pins}
+def plan_links(
+    items: Dict[str, LinkItem],
+    nets: List[NetInfo],
+    pin_counts: Dict[str, int],
+    routed: List[RoutedGroup],
+) -> List[Link]:
+    """Find sheet-scope link candidates left over after group routing.
+
+    Args:
+        items: Placement items by key (groups, standalones, child sheets).
+        nets: All nets of the sheet.
+        pin_counts: Distinct pin count per component reference.
+        routed: Groups already routed, so their wired pins and nets are
+            excluded (a link must not retry a pin or net group routing
+            already handled).
+
+    Returns:
+        Link candidates, sorted by net name.
+    """
+    wired = {p for r in routed for p in r.wiring.wired_pins}
+    routed_nets = {s.net for r in routed for s in r.wiring.segments}
+    return find_links(nets, items, pin_counts, wired, routed_nets)
+
+
+def route_sheet_links(
+    links: List[Link],
+    items: Dict[str, LinkItem],
+    placed: Dict[str, Placed],
+    lib: Dict[str, dict],
+    nets: List[NetInfo],
+    area: Rect,
+    routed: List[RoutedGroup],
+    shared_names: Set[str],
+) -> RoutedLinks:
+    """Route sheet-scope links across the open sheet, around the groups.
+
+    Builds one `Router` over the whole sheet, pre-seeded with every group's
+    wires and label anchors so a link can neither cross nor land on one, but
+    with an empty `wired` set: the group passes already recorded their own
+    wired pins in their own `WiringResult`s, and `route_links` returns its
+    `wired` wholesale, so seeding it here would corrupt that return value.
+
+    Args:
+        links: Link candidates from `plan_links`, in routing order.
+        items: Placement items by key.
+        placed: Every component's position on the sheet.
+        lib: Symbol library data per component reference.
+        nets: All nets of the sheet.
+        area: The sheet's routable area (`usable_area`).
+        routed: Groups already routed, whose wires and label anchors the
+            new router is seeded with.
+        shared_names: Net names that leave the sheet (parent/child sheets),
+            so a wired link on one of them still needs a label.
+
+    Returns:
+        The links and their combined `WiringResult`.
+    """
+    keepouts = {key: item.keepout for key, item in items.items()}
+    owner_of = {ref: key for key in sorted(items) for ref in sorted(items[key].refs)}
+    extra_points: List[Tuple[Tuple[float, float], Optional[str]]] = [
+        ((anchor.x, anchor.y), anchor.net)
+        for r in routed
+        for anchor in r.wiring.labels
+    ]
+    router = Router(
+        placed,
+        lib,
+        nets,
+        area,
+        keepouts=keepouts,
+        owner_of=owner_of,
+        extra_points=extra_points,
+    )
+    for r in routed:
+        router.segments.extend(r.wiring.segments)
+
+    def needs_label(name: str) -> bool:
+        return name in shared_names
+
+    wiring = route_links(router, links, items, needs_label)
+    logger.info(
+        "Sheet links: %d wires, %d junctions, %d wired pins, %d labels",
+        len(wiring.segments),
+        len(wiring.junctions),
+        len(wiring.wired_pins),
+        len(wiring.labels),
+    )
+    return RoutedLinks(links, wiring)
+
+
+def wired_pin_set(
+    routed: List[RoutedGroup], links: Optional[RoutedLinks] = None
+) -> Set[Tuple[str, str]]:
+    """All (ref, pin number) pairs connected by wires on the sheet.
+
+    Args:
+        routed: Routed groups.
+        links: Routed sheet-scope links, if the link pass has run.
+
+    Returns:
+        (ref, pin number) pairs wired by group routing, plus link routing
+        when `links` is given.
+    """
+    pins = {(p.ref, p.pin) for r in routed for p in r.wiring.wired_pins}
+    if links is not None:
+        pins |= {(p.ref, p.pin) for p in links.wiring.wired_pins}
+    return pins
 
 
 __all__ = [
     "GROUP_PREFIX",
+    "Link",
+    "LinkItem",
     "PlannedGroup",
     "RoutedGroup",
+    "RoutedLinks",
     "build_net_infos",
+    "cell_rect",
     "center_layout",
     "group_key",
     "label_predicate",
+    "link_item",
     "pin_count",
     "plan_groups",
+    "plan_links",
     "route_groups",
+    "route_sheet_links",
+    "usable_area",
     "wired_pin_set",
 ]

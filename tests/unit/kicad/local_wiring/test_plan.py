@@ -7,20 +7,28 @@ from the writer and from ``route_group``'s own routing/labelling mechanics
 """
 
 import pytest
+from local_wiring_cases import AMS1117, LM317, link_scene
 
-from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect, snap
-from circuit_synth.kicad.sch_gen.local_wiring.groups import NetInfo, PinRef
+from circuit_synth.kicad.sch_gen.local_wiring.geometry import GRID, Rect, snap
+from circuit_synth.kicad.sch_gen.local_wiring.groups import Group, NetInfo, PinRef
 from circuit_synth.kicad.sch_gen.local_wiring.layout import (
     TRANSLATE_GRID,
     GroupLayout,
     Placed,
 )
+from circuit_synth.kicad.sch_gen.local_wiring.links import Link, escape, usable_area
 from circuit_synth.kicad.sch_gen.local_wiring.plan import (
+    RoutedGroup,
     build_net_infos,
     center_layout,
     label_predicate,
     pin_count,
+    plan_links,
+    route_sheet_links,
+    wired_pin_set,
 )
+from circuit_synth.kicad.sch_gen.local_wiring.router import LabelAnchor, Router, Segment
+from circuit_synth.kicad.sch_gen.local_wiring.wires import WiringResult
 
 
 def N(name, *pins, power=False):
@@ -175,3 +183,145 @@ def test_label_predicate_false_for_a_net_not_present_at_all():
     needs_label = label_predicate(layout, nets, shared_names=set())
 
     assert needs_label("SOME_OTHER_NET") is False
+
+
+# --- plan_links / route_sheet_links / wired_pin_set -----------------------
+
+# AMS1117's pin 2 faces right and LM317's pin 3 faces left (see
+# test_links.py's module docstring), so a net between them routes as one
+# straight trunk down the gap between their items -- the only scene shape
+# these orchestration tests need.
+
+
+def _mid_scene(gap: float = 15.0):
+    """(placed, lib, nets, items) for AMS1117 (U1) and LM317 (U2) on net MID."""
+    nets = [N("MID", ("U1", "2"), ("U2", "3"))]
+    return link_scene({"U1": AMS1117, "U2": LM317}, nets, gap=gap)
+
+
+def _mid_pin_counts(lib):
+    return {ref: pin_count(data) for ref, data in lib.items()}
+
+
+def _trunk_ends(placed, lib, nets, items):
+    """The two escape points of the MID link's straight trunk."""
+    router = Router(
+        placed,
+        lib,
+        nets,
+        usable_area("A4"),
+        keepouts={key: item.keepout for key, item in items.items()},
+    )
+    _, esc_a = escape(router, PinRef("U1", "2"), items["U1_U1"])
+    _, esc_b = escape(router, PinRef("U2", "3"), items["U2_U1"])
+    return esc_a, esc_b
+
+
+def _dummy_group(hub: str = "U1") -> Group:
+    return Group(hub, [])
+
+
+def _dummy_layout(hub: str = "U1") -> GroupLayout:
+    return GroupLayout(hub=hub, placed={}, bbox=Rect(0.0, 0.0, 0.0, 0.0))
+
+
+def test_plan_links_derives_wired_and_routed_nets_from_routed_groups():
+    # a RoutedGroup whose wiring already wired net "MID" -> no link for MID
+    placed, lib, nets, items = _mid_scene()
+    pin_counts = _mid_pin_counts(lib)
+    wiring = WiringResult(
+        segments=[Segment(0.0, 0.0, 2.54, 0.0, "MID")],
+        wired_pins={PinRef("U1", "2"), PinRef("U2", "3")},
+    )
+    routed = RoutedGroup(_dummy_group(), _dummy_layout(), wiring)
+
+    assert plan_links(items, nets, pin_counts, [routed]) == []
+
+
+def test_plan_links_finds_a_link_when_no_group_touched_the_net():
+    placed, lib, nets, items = _mid_scene()
+    pin_counts = _mid_pin_counts(lib)
+
+    assert [l.net for l in plan_links(items, nets, pin_counts, [])] == ["MID"]
+
+
+def test_route_sheet_links_wires_a_link():
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+
+    rl = route_sheet_links(links, items, placed, lib, nets, area, [], set())
+
+    assert rl.wiring.wired_pins == {PinRef("U1", "2"), PinRef("U2", "3")}
+
+
+def test_route_sheet_links_seeds_the_router_with_group_segments():
+    # a group segment of another net lies across the only straight trunk
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+    esc_a, esc_b = _trunk_ends(placed, lib, nets, items)
+    blocker = Segment(esc_a[0], esc_a[1], esc_b[0], esc_b[1], "OTHER")
+    routed = RoutedGroup(
+        _dummy_group(), _dummy_layout(), WiringResult(segments=[blocker])
+    )
+
+    rl = route_sheet_links(links, items, placed, lib, nets, area, [routed], set())
+
+    assert rl.wiring.wired_pins == set()
+
+
+def test_route_sheet_links_seeds_group_label_anchors_as_foreign_points():
+    # a group LabelAnchor for net "OTHER" sits on the only straight trunk
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+    esc_a, esc_b = _trunk_ends(placed, lib, nets, items)
+    sign = 1.0 if esc_b[0] > esc_a[0] else -1.0
+    point = (esc_a[0] + sign * GRID, esc_a[1])  # strictly inside the trunk
+    anchor = LabelAnchor("OTHER", point[0], point[1], 0.0)
+    routed = RoutedGroup(_dummy_group(), _dummy_layout(), WiringResult(labels=[anchor]))
+
+    rl = route_sheet_links(links, items, placed, lib, nets, area, [routed], set())
+
+    assert rl.wiring.wired_pins == set()
+
+
+def test_route_sheet_links_returns_no_group_segments():
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+    far = Segment(250.0, 150.0, 252.54, 150.0, "OTHER")  # nowhere near MID
+    routed = RoutedGroup(_dummy_group(), _dummy_layout(), WiringResult(segments=[far]))
+
+    rl = route_sheet_links(links, items, placed, lib, nets, area, [routed], set())
+
+    assert all(s not in routed.wiring.segments for s in rl.wiring.segments)
+    # and the far-away group wire did not stop the link from routing
+    assert rl.wiring.wired_pins == {PinRef("U1", "2"), PinRef("U2", "3")}
+
+
+def test_shared_name_makes_a_link_net_labelled():
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+
+    rl = route_sheet_links(links, items, placed, lib, nets, area, [], {"MID"})
+
+    assert [a.net for a in rl.wiring.labels] == ["MID"]
+
+
+def test_wired_pin_set_includes_link_pins():
+    placed, lib, nets, items = _mid_scene()
+    links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
+    area = usable_area("A4")
+    rl = route_sheet_links(links, items, placed, lib, nets, area, [], set())
+
+    assert ("U1", "2") in wired_pin_set([], rl)
+
+
+def test_wired_pin_set_without_links_is_unchanged():
+    wiring = WiringResult(wired_pins={PinRef("U1", "2"), PinRef("R1", "1")})
+    routed = RoutedGroup(_dummy_group(), _dummy_layout(), wiring)
+
+    assert wired_pin_set([routed]) == {("U1", "2"), ("R1", "1")}
