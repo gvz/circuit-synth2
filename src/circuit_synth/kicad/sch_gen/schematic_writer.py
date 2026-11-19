@@ -107,7 +107,9 @@ from ..schematic.sheet_interface import globally_shared_net_names, shared_net_na
 from .collision_manager import SHEET_MARGIN
 from .integrated_reference_manager import IntegratedReferenceManager
 from .local_wiring import plan as wiring_plan
-from .local_wiring.geometry import pin_position
+from .local_wiring.geometry import pin_position, symbol_rect
+from .local_wiring.layout import Placed
+from .local_wiring.router import WiringResult
 
 # from .kicad_formatter import format_kicad_schematic  # Removed - using integrated formatter
 from .shape_drawer import arc_s_expr, circle_s_expr, polyline_s_expr, rectangle_s_expr
@@ -312,6 +314,9 @@ class SchematicWriter:
         self._wiring_lib: Dict[str, dict] = {}
         self._wiring_nets: list = []
         self._wiring_routed: List[wiring_plan.RoutedGroup] = []
+        self._wiring_links: Optional[wiring_plan.RoutedLinks] = None
+        self._wiring_pin_counts: Dict[str, int] = {}
+        self._wiring_excluded: set = set()
 
         # Create KiCad API Schematic object using create() factory method
         self.schematic = Schematic.create(
@@ -1034,6 +1039,12 @@ class SchematicWriter:
                     component_bboxes.append((sheet_ref, bbox_width, sheet_height))
                     child["placement_ref"] = sheet_ref
 
+            # The cell text flow reserves for each item, keyed, so link
+            # routing can rebuild the keepouts it placed items inside.
+            reserved: Dict[str, Tuple[float, float]] = {
+                key: (width, height) for key, width, height in component_bboxes
+            }
+
             # Run text-flow placement algorithm
             # Use larger spacing to account for hierarchical labels (not included in placement bbox)
             placements, selected_sheet = place_with_text_flow(
@@ -1066,6 +1077,21 @@ class SchematicWriter:
             if self._wiring_planned:
                 placement_stage = "local wiring group placement/routing"
                 self._place_and_route_groups(placement_map)
+
+            # The link pass gets its own exception boundary: the placement
+            # handler below falls back to grid placement, which would throw
+            # away every group layout. A link-routing failure must only cost
+            # the links, so group placement and wiring stand either way.
+            try:
+                self._route_sheet_links(placement_map, reserved)
+            except Exception as link_error:
+                logger.warning(
+                    "Sheet-scope link routing failed; falling back to labels: %s",
+                    link_error,
+                )
+                self._wiring_links = None
+
+            placement_stage = "sheet placement"
 
             # Apply to sheets
             if (
@@ -1105,6 +1131,7 @@ class SchematicWriter:
             )
             logger.warning("🔄 PLACE_COMPONENTS: Using fallback grid placement")
             self._wiring_routed = []  # grid placement invalidates group layouts
+            self._wiring_links = None  # and the link geometry built on them
 
             # Fallback to simple grid placement
             try:
@@ -1156,6 +1183,14 @@ class SchematicWriter:
             find_pin_by_identifier,
         )
         self._wiring_lib = usable
+        self._wiring_excluded = set(excluded)
+        # Multi-unit and pin-dataless refs are absent from the pin counts,
+        # which is what makes find_links() refuse them as link endpoints.
+        self._wiring_pin_counts = {
+            ref: wiring_plan.pin_count(data)
+            for ref, data in usable.items()
+            if ref not in excluded
+        }
         self._wiring_planned = wiring_plan.plan_groups(lib, excluded, self._wiring_nets)
 
     def _place_and_route_groups(self, placement_map: Dict[str, tuple]) -> None:
@@ -1183,6 +1218,112 @@ class SchematicWriter:
             placed,
             self._wiring_lib,
             self._wiring_nets,
+            self._globally_shared_net_names(),
+        )
+
+    def _route_sheet_links(
+        self,
+        placement_map: Dict[str, tuple],
+        reserved: Dict[str, Tuple[float, float]],
+    ) -> None:
+        """Wire two-pin signal nets that span two text-flow placement items.
+
+        Builds one ``LinkItem`` per placement item on this sheet -- a routed
+        group, a standalone component, or a child sheet -- plus the position
+        of every component the router may not touch, then hands the whole
+        sheet to ``wiring_plan``. Multi-unit components get a keepout but no
+        ``Placed`` entry: this codebase computes no per-unit pin geometry, so
+        their pin positions would be wrong; the keepout is what puts their
+        pins out of a link's reach.
+
+        Does nothing (leaving ``self._wiring_links`` at ``None``) when no
+        group was planned, since group placement is what defines the items.
+
+        Args:
+            placement_map: Text-flow result, item key -> (center_x, center_y).
+            reserved: Text-flow cell size per item key, (width, height).
+        """
+        if not self._wiring_planned:
+            return
+
+        group_of: Dict[str, wiring_plan.RoutedGroup] = {
+            ref: routed
+            for routed in self._wiring_routed
+            for ref in routed.layout.placed
+        }
+        items: Dict[str, wiring_plan.LinkItem] = {}
+        for routed in self._wiring_routed:
+            key = wiring_plan.group_key(routed.group.hub)
+            items[key] = wiring_plan.link_item(
+                key, routed.layout.placed, [routed.layout.bbox]
+            )
+
+        pin_nets = {
+            (p.ref, p.pin): net.name for net in self._wiring_nets for p in net.pins
+        }
+        placed: Dict[str, Placed] = {}
+        for comp in self.schematic.components:
+            ref = comp.reference
+            lib_data = self._wiring_lib.get(ref)
+            if lib_data is None:
+                continue  # no pin geometry: not routable, not a keepout either
+            if ref not in self._wiring_excluded:
+                placed[ref] = Placed(
+                    ref, comp.position.x, comp.position.y, comp.rotation
+                )
+            if ref in group_of:
+                continue  # already covered by its group's item
+            key = f"{ref}_U{getattr(comp, 'unit', 1)}"
+            if key not in placement_map or key not in reserved:
+                logger.warning(
+                    "Standalone item %s has no text-flow cell; "
+                    "links will not route around it",
+                    key,
+                )
+                continue
+            pin_net_map = {
+                str(pin.get("number")): pin_nets[(ref, str(pin.get("number")))]
+                for pin in lib_data.get("pins", [])
+                if (ref, str(pin.get("number"))) in pin_nets
+            }
+            symbol = symbol_rect(lib_data, comp.rotation, pin_net_map, True).translated(
+                comp.position.x, comp.position.y
+            )
+            items[key] = wiring_plan.link_item(
+                key,
+                [ref],
+                [symbol, wiring_plan.cell_rect(*placement_map[key], *reserved[key])],
+            )
+
+        for child in getattr(self.circuit, "child_instances", None) or []:
+            key = child.get("placement_ref")
+            if not key or key not in placement_map:
+                continue
+            items[key] = wiring_plan.link_item(
+                key,
+                (),
+                [
+                    wiring_plan.cell_rect(
+                        *placement_map[key],
+                        child["bbox_width"],
+                        child["bbox_height"],
+                    )
+                ],
+            )
+
+        self._wiring_links = wiring_plan.route_sheet_links(
+            wiring_plan.plan_links(
+                items,
+                self._wiring_nets,
+                self._wiring_pin_counts,
+                self._wiring_routed,
+            ),
+            items,
+            placed,
+            self._wiring_lib,
+            self._wiring_nets,
+            wiring_plan.usable_area(self.paper_size),
+            self._wiring_routed,
             self._globally_shared_net_names(),
         )
 
@@ -1557,7 +1698,7 @@ class SchematicWriter:
         )
 
         # Pins joined by local wires get no label of their own (wiring mode)
-        wired_pins = wiring_plan.wired_pin_set(self._wiring_routed)
+        wired_pins = wiring_plan.wired_pin_set(self._wiring_routed, self._wiring_links)
 
         for net in circuit_nets:
             net_name = net.name
@@ -1719,10 +1860,51 @@ class SchematicWriter:
                     f"Added hierarchical label for net {net_name} at component {actual_ref}.{pin_identifier}"
                 )
 
-        if self._wiring_routed:
+        if self._wiring_routed or self._wiring_links:
             self._add_local_wiring({net.name: net for net in circuit_nets})
 
         return component_labels
+
+    def _write_wiring_result(
+        self, wiring: WiringResult, nets_by_name: Dict[str, object]
+    ) -> None:
+        """Write one WiringResult's wires, junctions and labels to the sheet.
+
+        Args:
+            wiring: Routed wiring in sheet coordinates (a group's or the
+                sheet's links').
+            nets_by_name: Circuit nets of this sheet keyed by name.
+        """
+        wires = self.schematic._data.setdefault("wires", [])
+        junctions = self.schematic._data.setdefault("junctions", [])
+        for seg in wiring.segments:
+            wires.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "points": [
+                        {"x": seg.x1, "y": seg.y1},
+                        {"x": seg.x2, "y": seg.y2},
+                    ],
+                }
+            )
+        for x, y in wiring.junctions:
+            junctions.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "position": {"x": x, "y": y},
+                    "diameter": 0,
+                }
+            )
+        for anchor in wiring.labels:
+            # LabelAnchor rotation is the direction the label points away
+            # from its stub, the same convention as pin labels above.
+            self._append_net_label(
+                nets_by_name[anchor.net],
+                anchor.net,
+                anchor.x,
+                anchor.y,
+                anchor.rotation,
+            )
 
     def _add_local_wiring(self, nets_by_name: Dict[str, object]) -> None:
         """Write routed wires, junctions and one label per labelled wired net.
@@ -1730,41 +1912,21 @@ class SchematicWriter:
         Args:
             nets_by_name: Circuit nets of this sheet keyed by name.
         """
-        wires = self.schematic._data.setdefault("wires", [])
-        junctions = self.schematic._data.setdefault("junctions", [])
         for routed in self._wiring_routed:
-            for seg in routed.wiring.segments:
-                wires.append(
-                    {
-                        "uuid": str(uuid_module.uuid4()),
-                        "points": [
-                            {"x": seg.x1, "y": seg.y1},
-                            {"x": seg.x2, "y": seg.y2},
-                        ],
-                    }
-                )
-            for x, y in routed.wiring.junctions:
-                junctions.append(
-                    {
-                        "uuid": str(uuid_module.uuid4()),
-                        "position": {"x": x, "y": y},
-                        "diameter": 0,
-                    }
-                )
-            for anchor in routed.wiring.labels:
-                # LabelAnchor rotation is the direction the label points away
-                # from its stub, the same convention as pin labels above.
-                self._append_net_label(
-                    nets_by_name[anchor.net],
-                    anchor.net,
-                    anchor.x,
-                    anchor.y,
-                    anchor.rotation,
-                )
+            self._write_wiring_result(routed.wiring, nets_by_name)
             logger.info(
                 f"Wrote group {routed.group.hub}: {len(routed.wiring.segments)} wires, "
                 f"{len(routed.wiring.junctions)} junctions, "
                 f"{len(routed.wiring.labels)} labels"
+            )
+        if self._wiring_links is not None:
+            wiring = self._wiring_links.wiring
+            self._write_wiring_result(wiring, nets_by_name)
+            logger.info(
+                f"Wrote {len(self._wiring_links.links)} sheet links: "
+                f"{len(wiring.segments)} wires, "
+                f"{len(wiring.junctions)} junctions, "
+                f"{len(wiring.labels)} labels"
             )
 
     def _add_subcircuit_sheets(self):

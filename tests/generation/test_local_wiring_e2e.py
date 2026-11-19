@@ -2,17 +2,24 @@
 
 import re
 import shutil
+from pathlib import Path
 from typing import List, Tuple
 
 import pytest
 
+from circuit_synth.kicad.sch_gen import schematic_writer
 from circuit_synth.kicad.schematic import text_flow_placement
 
 from .kicad_oracle import (
+    distance_from_point_to_segment,
     generate,
     kicad_pin_partition,
+    power_symbol_origins,
     python_pin_partition,
+    segment_intersects_rect,
+    sheet_symbol_rects,
     strip_uuids,
+    wire_segments,
 )
 from .wiring_fixtures import FIXTURES
 
@@ -21,6 +28,15 @@ pytestmark = pytest.mark.skipif(
 )
 
 LABEL = r'\((?:hierarchical_label|label|global_label) "{}"'
+_LABEL_AT = (
+    r'\((?:hierarchical_label|label|global_label) "{}"\s*'
+    r"(?:\(shape \w+\)\s*)?\(at ([^)]*)\)"
+)
+
+
+def _label_positions(text: str, net: str) -> int:
+    """Number of distinct ``(at ...)`` positions labelled with ``net``."""
+    return len(set(re.findall(_LABEL_AT.format(re.escape(net)), text, re.S)))
 
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))
@@ -112,3 +128,118 @@ def test_group_items_go_through_text_flow(tmp_path, monkeypatch):
     keys = [k for items in calls for k, _, _ in items]
     assert "GROUP_U1" in keys
     assert not {"U1_U1", "R1_U1", "R2_U1"} & set(keys)
+
+
+def test_hub_to_hub_net_is_wired_not_labelled(tmp_path):
+    """MID's two pins sit in two different groups, so only a sheet-scope
+    link can wire them. The net is internal to this sheet, so a wired MID
+    needs no label at all."""
+    proj = generate(FIXTURES["hub_to_hub"], tmp_path, draw_wires=True)
+    text = proj.root_sch.read_text()
+    assert not re.search(LABEL.format("MID"), text)
+    assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
+
+
+def test_link_past_power_is_wired(tmp_path):
+    """SIG links a standalone connector item to a regulator group item."""
+    proj = generate(FIXTURES["link_past_power"], tmp_path, draw_wires=True)
+    assert not re.search(LABEL.format("SIG"), proj.root_sch.read_text())
+
+
+def test_link_past_power_does_not_overlap_a_power_symbol(tmp_path):
+    """SIG escapes J1 pin 2 between the power symbols on pins 1 and 3.
+
+    Power symbols are written after routing and are not in the router's
+    collision model, so only the item keepout keeps wires away from them.
+    """
+    proj = generate(FIXTURES["link_past_power"], tmp_path, draw_wires=True)
+    origins = power_symbol_origins(proj.root_sch)
+    segments = wire_segments(proj.root_sch)
+    assert origins and segments
+    for sx, sy in origins:
+        for seg in segments:
+            assert distance_from_point_to_segment((sx, sy), seg) >= 1.27
+
+
+def test_shared_link_keeps_exactly_one_label(tmp_path):
+    """MID is wired between the two groups but also leaves the sheet into the
+    child subcircuit, so the wired run needs exactly one label to join it to
+    the sheet pin."""
+    proj = generate(FIXTURES["link_shared_with_sheet"], tmp_path, draw_wires=True)
+    text = proj.root_sch.read_text()
+    # One hierarchical label for the wired link. The sheet symbol's own pin
+    # also carries a plain (label "MID") beside it, written by the sheet
+    # renderer in both modes and unrelated to wiring (visible in the
+    # committed label-mode golden), so the total is two.
+    assert len(re.findall(r'\(hierarchical_label "MID"', text)) == 1
+    assert len(re.findall(LABEL.format("MID"), text)) == 2
+
+
+def test_link_does_not_cross_a_sheet_symbol(tmp_path):
+    """The child sheet symbol is a placement item with its own keepout, so no
+    link wire may run through it."""
+    proj = generate(FIXTURES["link_shared_with_sheet"], tmp_path, draw_wires=True)
+    rects = sheet_symbol_rects(proj.root_sch)
+    assert rects  # the fixture has one
+    segments = wire_segments(proj.root_sch)
+    assert segments
+    for rect in rects:
+        for seg in segments:
+            assert not segment_intersects_rect(seg, rect)
+
+
+def test_child_sheet_becomes_a_link_keepout(tmp_path, monkeypatch):
+    """The child sheet must reach link routing as a placement item.
+
+    Text flow sorts items by descending area, and this fixture's sheet is
+    the smallest item, so it lands to the right of both groups and the
+    crossing test above never has a sheet in a link's way. This pins the
+    keepout that would stop a link instead: the item handed to link routing
+    under the sheet's placement key must cover the sheet symbol as drawn.
+    """
+    captured: List[dict] = []
+    orig = schematic_writer.wiring_plan.route_sheet_links
+
+    def spy(links, items, *args, **kwargs):
+        captured.append(dict(items))
+        return orig(links, items, *args, **kwargs)
+
+    monkeypatch.setattr(schematic_writer.wiring_plan, "route_sheet_links", spy)
+    proj = generate(FIXTURES["link_shared_with_sheet"], tmp_path, draw_wires=True)
+
+    with_sheet = [items for items in captured if "SHEET_load" in items]
+    assert with_sheet, f"no link item for the child sheet; got {captured}"
+    keepout = with_sheet[0]["SHEET_load"].keepout
+    assert not with_sheet[0]["SHEET_load"].refs  # a sheet is never an endpoint
+    (x1, y1, x2, y2) = sheet_symbol_rects(proj.root_sch)[0]
+    assert keepout.x1 <= x1 and keepout.x2 >= x2
+    assert keepout.y1 <= y1 and keepout.y2 >= y2
+
+
+def test_long_net_name_link_falls_back_cleanly(tmp_path):
+    """The pin needs 36.83mm to clear its own keepout against MAX_ESCAPE of
+    10.16mm, because the keepout is still sized for the label this pin is
+    about to lose. The link must fall back to labels, and connectivity must
+    be identical to label mode -- a failed link is never a wrong wire."""
+    name = "lan9645_vdd_ah_3v3_sw"
+    proj = generate(FIXTURES["link_long_net_name"], tmp_path, draw_wires=True)
+    text = proj.root_sch.read_text()
+    # Distinct label positions, not raw label count: the generator emits a
+    # duplicate node for every Regulator_Linear pin (visible in the committed
+    # label-mode goldens, e.g. three "VIN" labels for ldo_decoupling's two
+    # VIN pins), so each pin here is labelled twice at one position.
+    assert _label_positions(text, name) == 2  # both pins labelled
+    assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
+
+
+def test_label_mode_goldens_exist_for_the_new_fixtures():
+    """A missing snapshot would silently exempt a fixture from the
+    label-mode freeze that the golden comparison enforces."""
+    golden = Path(__file__).parent / "golden"
+    for name in (
+        "hub_to_hub",
+        "link_past_power",
+        "link_shared_with_sheet",
+        "link_long_net_name",
+    ):
+        assert (golden / name).is_dir()

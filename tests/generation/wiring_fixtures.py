@@ -1,6 +1,6 @@
 """Small circuits used to test schematic wiring against KiCad's netlist."""
 
-from typing import Callable, Dict
+from typing import Callable, Dict, Tuple
 
 from circuit_synth import Component, Net, circuit
 
@@ -191,6 +191,137 @@ def no_hub():
     c1[2] += gnd
 
 
+def _two_regulators(mid_name: str) -> Tuple[Net, Net]:
+    """Build two regulator groups joined by a two-pin signal net.
+
+    ``U1`` (LM317) owns ``R1``/``R2`` as an adjust divider off its input
+    rail; ``U2`` (AMS1117) owns ``C1`` as its output decoupling satellite.
+    The named net sits on ``U1.VO`` (facing right) and ``U2.VI`` (facing
+    left) and on nothing else, so it is a link candidate: two pins in two
+    different placement items.
+
+    The divider hangs off ``VIN`` rather than ``U1``'s own output because
+    ``U1.VO`` carries the link: a divider on it would give the net a third
+    pin and disqualify it. ``U1``'s group is the larger of the two, which is
+    what makes text flow (which sorts items by area, largest first) place it
+    to the left of ``U2`` -- so ``U1.VO`` and ``U2.VI`` face each other
+    across the gap instead of pointing away from it.
+
+    Args:
+        mid_name: Name of the net between the two regulators.
+
+    Returns:
+        The middle net and the ground net, for callers that pass them on to
+        a child subcircuit.
+    """
+    vin, vout, gnd, adj = Net("VIN"), Net("VOUT"), Net("GND"), Net("ADJ")
+    mid = Net(mid_name)
+    u1 = Component(
+        symbol="Regulator_Linear:LM317_TO-220",
+        ref="U1",
+        footprint="Package_TO_SOT_THT:TO-220-3_Vertical",
+    )
+    u2 = Component(
+        symbol="Regulator_Linear:AMS1117-3.3",
+        ref="U2",
+        footprint="Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+    )
+    r1, r2 = _r("R1", "240"), _r("R2", "1k")
+    c1 = _c("C1", "10uF")
+    u1["VI"] += vin
+    u1["VO"] += mid
+    u1["ADJ"] += adj
+    r1[1] += vin
+    r1[2] += adj
+    r2[1] += adj
+    r2[2] += gnd
+    u2["VI"] += mid
+    u2["VO"] += vout
+    u2["GND"] += gnd
+    c1[1] += vout
+    c1[2] += gnd
+    return mid, gnd
+
+
+@circuit(name="hub_to_hub")
+def hub_to_hub():
+    """Two regulator groups joined by the two-pin signal net MID.
+
+    The core link case: MID's only two pins are U1.VO and U2.VI, each inside
+    a different group, so neither group's wiring pass can reach it. Wiring it
+    needs a sheet-scope link routed across the gap text flow leaves between
+    the two group cells.
+    """
+    _two_regulators("MID")
+
+
+@circuit(name="link_past_power")
+def link_past_power():
+    """A standalone connector linked to a regulator group past two power pins.
+
+    J1 has no two-pin satellite, so it stays a standalone placement item
+    rather than becoming a group hub. SIG sits on J1 pin 2, between pin 1
+    (GND) and pin 3 (+5V), which both get power symbols drawn on them, so
+    SIG's escape stub out of J1 has to thread between those two power
+    symbols without touching either.
+
+    SIG is U1's output rather than its input because every Conn_01x04 pin
+    faces left, so the connector has to sit to the right of the group it
+    links to -- and the group's own pin therefore has to face right, which
+    only U1.VO does.
+    """
+    gnd, v5 = Net("GND"), Net("+5V")
+    sig, spare, vin = Net("SIG"), Net("SPARE"), Net("VIN")
+    j1 = Component(
+        symbol="Connector_Generic:Conn_01x04",
+        ref="J1",
+        footprint="Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+    )
+    u1 = Component(
+        symbol="Regulator_Linear:AMS1117-3.3",
+        ref="U1",
+        footprint="Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+    )
+    c1 = _c("C1", "10uF")
+    j1[1] += gnd
+    j1[2] += sig
+    j1[3] += v5
+    j1[4] += spare
+    u1["VI"] += vin
+    u1["VO"] += sig
+    u1["GND"] += gnd
+    c1[1] += vin
+    c1[2] += gnd
+
+
+@circuit(name="link_shared_with_sheet")
+def link_shared_with_sheet():
+    """hub_to_hub plus a child sheet that MID also leaves the sheet through.
+
+    MID is wired on the root sheet between the two groups *and* passed into
+    the child ``load`` subcircuit, so the wired link still needs exactly one
+    label. The child's sheet symbol is a third placement item competing for
+    the space between the two groups, which the link must not cross.
+    """
+    mid, gnd = _two_regulators("MID")
+    load(mid, gnd)
+
+
+@circuit(name="link_long_net_name")
+def link_long_net_name():
+    """hub_to_hub with a 21-character net name, which cannot be linked.
+
+    An item's keepout is sized from every connected pin's net-name label,
+    including the label of the pin about to be wired (which is suppressed
+    precisely because it is wired). A 21-character name therefore needs
+    36.83 mm of escape to clear its own item against a MAX_ESCAPE of
+    10.16 mm, so the link must fall back to labels. This fixture pins that
+    measured boundary so it stays a visible limitation rather than a silent
+    cliff; the spec's future-work section records the fix.
+    """
+    _two_regulators("lan9645_vdd_ah_3v3_sw")
+
+
 FIXTURES: Dict[str, Callable[[], object]] = {
     n: f
     for n, f in {
@@ -202,5 +333,9 @@ FIXTURES: Dict[str, Callable[[], object]] = {
         "two_sheet_shared": two_sheet_shared,
         "no_hub": no_hub,
         "wired_net_two_groups": wired_net_two_groups,
+        "hub_to_hub": hub_to_hub,
+        "link_past_power": link_past_power,
+        "link_shared_with_sheet": link_shared_with_sheet,
+        "link_long_net_name": link_long_net_name,
     }.items()
 }

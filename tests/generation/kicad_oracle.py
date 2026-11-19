@@ -1,6 +1,7 @@
 """KiCad netlist oracle: compare KiCad's own netlist export to the Python netlist."""
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -140,3 +141,127 @@ def strip_uuids(text: str) -> str:
         "UUID",
         text,
     )
+
+
+_NUM = r"(-?\d+(?:\.\d+)?)"
+
+_WIRE_RE = re.compile(
+    r"\(wire\s*\(pts\s*\(xy\s+" + _NUM + r"\s+" + _NUM + r"\)\s*"
+    r"\(xy\s+" + _NUM + r"\s+" + _NUM + r"\)",
+    re.S,
+)
+_POWER_RE = re.compile(
+    r'\(symbol\s*\(lib_id\s+"power:[^"]*"\)\s*\(at\s+' + _NUM + r"\s+" + _NUM,
+    re.S,
+)
+_SHEET_RE = re.compile(
+    r"\(sheet\s+\(at\s+" + _NUM + r"\s+" + _NUM + r"\)\s*"
+    r"\(size\s+" + _NUM + r"\s+" + _NUM + r"\)",
+    re.S,
+)
+
+
+def wire_segments(root_sch: Path) -> List[Tuple[float, float, float, float]]:
+    """Return every wire segment of a sheet as (x1, y1, x2, y2).
+
+    Args:
+        root_sch: Path to a ``.kicad_sch`` file.
+
+    Returns:
+        One tuple per ``(wire ...)`` element, in file order.
+    """
+    text = Path(root_sch).read_text()
+    return [tuple(float(v) for v in m.groups()) for m in _WIRE_RE.finditer(text)]
+
+
+def power_symbol_origins(root_sch: Path) -> List[Tuple[float, float]]:
+    """Return the origin of every placed power symbol on a sheet.
+
+    Only symbol *instances* match: a ``(symbol ...)`` whose first child is a
+    ``(lib_id "power:...")``. The ``lib_symbols`` definitions name their
+    symbol directly instead of through ``lib_id``, so they are skipped.
+
+    Args:
+        root_sch: Path to a ``.kicad_sch`` file.
+
+    Returns:
+        One (x, y) per power symbol instance, in file order.
+    """
+    text = Path(root_sch).read_text()
+    return [(float(m.group(1)), float(m.group(2))) for m in _POWER_RE.finditer(text)]
+
+
+def sheet_symbol_rects(root_sch: Path) -> List[Tuple[float, float, float, float]]:
+    """Return every child-sheet symbol's box as (x1, y1, x2, y2).
+
+    Args:
+        root_sch: Path to a ``.kicad_sch`` file.
+
+    Returns:
+        One tuple per ``(sheet ...)`` element, from its ``(at x y)`` origin
+        and ``(size w h)``, in file order.
+    """
+    text = Path(root_sch).read_text()
+    out: List[Tuple[float, float, float, float]] = []
+    for m in _SHEET_RE.finditer(text):
+        x, y, w, h = (float(v) for v in m.groups())
+        out.append((x, y, x + w, y + h))
+    return out
+
+
+def distance_from_point_to_segment(
+    p: Tuple[float, float], seg: Tuple[float, float, float, float]
+) -> float:
+    """Return the shortest distance from a point to a line segment.
+
+    Args:
+        p: The point (x, y).
+        seg: The segment (x1, y1, x2, y2).
+
+    Returns:
+        The Euclidean distance in millimetres.
+    """
+    px, py = p
+    x1, y1, x2, y2 = seg
+    dx, dy = x2 - x1, y2 - y1
+    length_sq = dx * dx + dy * dy
+    if length_sq == 0.0:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / length_sq))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def segment_intersects_rect(
+    seg: Tuple[float, float, float, float],
+    rect: Tuple[float, float, float, float],
+) -> bool:
+    """Return whether a segment touches or crosses a rectangle.
+
+    Uses the Liang-Barsky slab clip, so it is exact for any segment
+    orientation and counts a segment that only grazes an edge as touching.
+
+    Args:
+        seg: The segment (x1, y1, x2, y2).
+        rect: The rectangle (x1, y1, x2, y2), corners in either order.
+
+    Returns:
+        True if any point of the segment lies inside or on the rectangle.
+    """
+    x1, y1, x2, y2 = seg
+    rx1, rx2 = sorted((rect[0], rect[2]))
+    ry1, ry2 = sorted((rect[1], rect[3]))
+    t0, t1 = 0.0, 1.0
+    for delta, start, lo, hi in ((x2 - x1, x1, rx1, rx2), (y2 - y1, y1, ry1, ry2)):
+        if delta == 0.0:
+            if start < lo or start > hi:
+                return False
+            continue
+        for sign, bound in ((-1.0, lo), (1.0, hi)):
+            t = (bound - start) / delta
+            if sign * delta > 0:
+                t1 = min(t1, t)
+            else:
+                t0 = max(t0, t)
+        if t0 > t1:
+            return False
+    return True
