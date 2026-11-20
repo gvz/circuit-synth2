@@ -175,3 +175,55 @@ recompute per side. `MAX_ESCAPE` stays at 10.16 mm.
 
 Slot pitch and the column gap, the length cap, the exact lane scheme, and
 how to suppress a single pin's label inside `symbol_rect`.
+
+## Measured result
+
+Phase 1 was measured on the XZU65 board (`pcb_design_test`, HEAD be989ed,
+`draw_wires=True`, `generate_pcb=False`, fresh output directory).
+
+Wires and labels per sheet, before the feature (earlier baseline) and after:
+
+| Sheet | Wires before | Wires after | Labels (label mode) | Labels (wire mode) |
+| --- | --- | --- | --- | --- |
+| power | 83 | 117 | 206 | 113 |
+| jtag_uart_bridge | 4 | 40 | 172 | 144 |
+| lan9645_switch | 0 | 50 | 223 | 181 |
+| connectors, ethernet_ports, mgmt_spi, sgmii_link, root | 0 | 0 | unchanged | unchanged |
+
+`lan9645_switch` (hub U11): 28 fan-out candidates (R23-R47 and C25-C27), 19
+placed, 9 demoted. The 9 demoted are all strap resistors (R23, R29, R32, R33,
+R38, R39, R40, R41, R42), so **16 of the 25 strap resistors are wired**
+(before: 0) and the three capacitors are wired too. The goal of at least 15
+of 25 is met, by one.
+
+Limiting factor for the 9 unwired: the 60 mm length cap (`FAN_MAX_LENGTH`).
+Each demotion is preceded by a "Fan-out dropped over-length candidate" line
+and followed by "Fan-out has no slot for <ref>"; 9 drops, 9 demotions, no
+other cause. No candidate failed on collision or router rejection (the two
+"Fan path ... rejected by the router" lines belong to C17 and C21 on other
+hubs). The lane budget was not the binding limit: a side never needed more
+than the 10 jogged wires present on the sheet (10 three-segment paths,
+about 2.54 mm each), so the gutter stays under roughly 25 mm per side.
+Other hubs: U10 4 of 4, U9 4 of 4, U13 4 of 4, U12 8 of 16; the single
+satellites on U1-U8 and U14 stay on labels (their slot collides).
+
+Wire lengths on `lan9645_switch`: 50 segments in 25 connected wire groups;
+longest single segment 53.34 mm; longest groups 66.04 mm (2 segments),
+55.88 mm (3 segments, three of them). The 185.42 mm, 5-segment group is
+wires of different nets that touch at an endpoint, not one fan path. The
+66.04 mm group is not a fan path (those are capped at 60 mm).
+
+Verification with `kicad-cli`:
+
+- Netlist oracle (`kicad_pin_partition` against `python_pin_partition` on
+  the generated root): wire mode 135 groups vs 135, zero differences either
+  way; label mode identical, and wire mode equals label mode exactly.
+- ERC, wire mode 783 errors vs label mode 810. `pin_not_connected` is 748
+  in both; `hier_label_mismatch` drops from 62 to 35. Warnings are equal
+  (131 `lib_symbol_issues`, 3 `footprint_link_issues`). ERC is no worse.
+
+Next step: lane sharing. Every jogged candidate gets its own 2.54 mm lane, so
+the farthest slots on a crowded side grow past 60 mm. Jogs whose cross-axis
+spans do not overlap can share a lane, shortening the later paths and
+letting some of the 9 resistors (and the 12 left on U12) fit under the
+unchanged cap. The cap and thresholds were not changed.
