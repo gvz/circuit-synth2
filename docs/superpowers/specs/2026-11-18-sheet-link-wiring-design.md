@@ -121,13 +121,17 @@ coordinates:
   `symbol_rect(include_properties=True)`);
 - standalone component: the union of its own
   `symbol_rect(..., include_properties=True)` translated to its position
-  and the cell text-flow reserved for it (its `component_bboxes` width and
-  height centred on its placement point). The union is used because the
-  symbol's extent is not centred on its origin, so neither rectangle
-  covers the other;
-- child sheet: the cell text-flow reserved (`bbox_width` × `bbox_height`
-  centred on its placement point), which spans the sheet symbol and its
-  pin labels.
+  and a rebuild of the cell text flow reserved for it (its
+  `component_bboxes` width and height centred on its placement point). The
+  union is used because the symbol's extent is not centred on its origin,
+  so neither rectangle covers the other. The rebuild is centred on the
+  *post-snap* centre text flow wrote back, so it can sit up to 1.27 mm off
+  the cell actually reserved on each axis; the union with the symbol rect
+  is what keeps the keepout covering the symbol regardless;
+- child sheet: a rebuild of the cell text flow reserved (`bbox_width` ×
+  `bbox_height` centred on its placement point), which spans the sheet
+  symbol and its pin labels -- with the same up-to-1.27 mm post-snap offset,
+  and no symbol rect to union with.
 
 Multi-unit components get a keepout but are never link endpoints, and
 their pins are deliberately *not* given to the router: per-unit pin
@@ -136,8 +140,11 @@ treatment is a keepout no link may enter, which puts their pins out of
 reach.
 
 Keepouts are what makes this tractable without an autorouter.
-`place_with_text_flow(..., spacing=15.0)` guarantees 15 mm between item
-cells, so the space between keepouts is empty except for other links.
+`place_with_text_flow(..., spacing=15.0)` lays cells out 15 mm apart, then
+snaps each cell centre to the 2.54 mm grid (`text_flow_placement.py`), which
+can move either neighbour by up to 1.27 mm -- so the guaranteed minimum gap
+between two item cells is 12.46 mm, not 15 mm. The argument holds at
+12.46 mm: the space between keepouts is empty except for other links.
 
 ### Routing one link
 
@@ -279,6 +286,17 @@ other four touchpoints hold, with `wires.py` split rather than extended.
   would stop away-facing cases from arising at all — and once it exists,
   Z-paths become worth revisiting as the mitigation for whatever away-facing
   cases remain. The implementation is recoverable from `011ec36`.
+- **A link wire crossing a group's label text.** A link trunk may run as
+  close as `CLEARANCE` (1.27 mm) outside a keepout edge, and a group's
+  keepout is only its `GroupLayout.bbox`. A group label sits at the end of a
+  `LABEL_STUB` (2.54 mm) perpendicular off one of the group's wires, and its
+  *text* then extends outward from that anchor -- so label glyphs can reach
+  past the bbox into exactly the band a link trunk may use. Link routing
+  seeds each group label's anchor *point* as an obstacle (`extra_points`),
+  never its glyphs, so a link can in principle cross group label text, which
+  the "Anti-goals" list rules out. Reachable by construction; not observed in
+  any shipped fixture. The fix is to give each label anchor a text-sized
+  rectangle rather than a point.
 - Collapsing the three rotation implementations in this codebase into one
   (`local_wiring/geometry.py::_rotate`,
   `schematic/geometry_utils.py`, `symbol_geometry.py`). The first two

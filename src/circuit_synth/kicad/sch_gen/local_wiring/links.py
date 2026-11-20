@@ -14,8 +14,9 @@ Detection (`find_links`) is pure set logic over nets, placement items and
 pin counts; it draws no geometry. Routing (`route_links`) then wires each
 candidate as a straight *escape* stub out of each pin plus a *trunk*
 between the two escape points with at most one bend. That needs no
-autorouter because `place_with_text_flow` leaves 15 mm between item
-cells: the space between items is empty but for other links. Every
+autorouter because `place_with_text_flow` leaves at least 12.46 mm between
+item cells (15 mm spacing, less up to 1.27 mm of centre snapping at each of
+the two cells): the space between items is empty but for other links. Every
 candidate segment is collision-checked, a wire may only enter the keepout
 of the item its own pin sits in (the space the suppressed label would have
 taken), and anything not provably clear falls back to a net label.
