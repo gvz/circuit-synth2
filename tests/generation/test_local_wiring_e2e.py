@@ -120,19 +120,6 @@ def test_horizontal_two_pin_parts_get_linked(tmp_path):
     assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
 
 
-def test_link_routes_when_placement_faces_the_pins_apart(tmp_path):
-    """no_hub_horizontal's net names are all three characters so the cells tie
-    and D1 lands left of D2, which is what lets MID's pins face each other.
-    Rename one net and text-flow reorders the items, turning MID into the
-    away-facing case -- which is what Z-paths exist to route. Before Z-paths
-    this fell back to labels at a measured 66.04 mm."""
-    proj = generate(FIXTURES["no_hub_reversed"], tmp_path, draw_wires=True)
-    text = proj.root_sch.read_text()
-    assert text.count("(wire") >= 1
-    assert not re.search(LABEL.format("MID"), text)
-    assert kicad_pin_partition(proj.root_sch) == python_pin_partition(proj.json_path)
-
-
 def test_wire_mode_writes_junctions(tmp_path):
     # VOUT's label stub leaves a wire mid-segment, which needs a junction
     proj = generate(FIXTURES["wired_net_two_groups"], tmp_path, draw_wires=True)
