@@ -313,6 +313,7 @@ def path_length(points: List[Point]) -> float:
 
 
 def nearest_on(p: Point, seg: Segment) -> Point:
+    """Return the closest point to p that lies on seg's axis-aligned extent."""
     x = min(max(p[0], min(seg.x1, seg.x2)), max(seg.x1, seg.x2))
     y = min(max(p[1], min(seg.y1, seg.y2)), max(seg.y1, seg.y2))
     return _pt(x, y)
