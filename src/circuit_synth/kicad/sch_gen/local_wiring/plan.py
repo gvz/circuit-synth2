@@ -239,7 +239,6 @@ def route_sheet_links(
         The links and their combined `WiringResult`.
     """
     keepouts = {key: items[key].keepout for key in sorted(items)}
-    owner_of = {ref: key for key in sorted(items) for ref in sorted(items[key].refs)}
     extra_points: List[Tuple[Tuple[float, float], Optional[str]]] = [
         ((anchor.x, anchor.y), anchor.net) for r in routed for anchor in r.wiring.labels
     ]
@@ -249,7 +248,6 @@ def route_sheet_links(
         nets,
         area,
         keepouts=keepouts,
-        owner_of=owner_of,
         extra_points=extra_points,
     )
     for r in routed:

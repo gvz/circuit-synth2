@@ -194,7 +194,6 @@ def _router(scene, paper="A3", cls=Router) -> Router:
         nets,
         usable_area(paper),
         keepouts={key: item.keepout for key, item in items.items()},
-        owner_of={ref: key for key in sorted(items) for ref in sorted(items[key].refs)},
     )
 
 

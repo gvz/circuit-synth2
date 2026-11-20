@@ -185,13 +185,11 @@ class Router:
         nets: List[NetInfo],
         area: Rect,
         keepouts: Optional[Dict[str, Rect]] = None,
-        owner_of: Optional[Dict[str, str]] = None,
         extra_points: Iterable[Tuple[Point, Optional[str]]] = (),
     ) -> None:
         self.placed = placed
         self.lib = lib
         self.keepouts: Dict[str, Rect] = dict(keepouts or {})
-        self.owner_of: Dict[str, str] = dict(owner_of or {})
         pin_net = {(p.ref, p.pin): n.name for n in nets for p in n.pins}
         self.pin_point: Dict[PinRef, Point] = {}
         self.pin_net: Dict[PinRef, Optional[str]] = {}

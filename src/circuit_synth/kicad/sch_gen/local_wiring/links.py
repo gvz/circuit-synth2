@@ -38,6 +38,7 @@ from .geometry import GRID, Rect, pin_outward, snap
 from .groups import SATELLITE_PINS, NetInfo, PinRef, pin_sort_key
 from .layout import CLEARANCE, _lib_pin
 from .router import (
+    _EPS,
     LabelAnchor,
     Point,
     Router,
@@ -52,7 +53,6 @@ logger = logging.getLogger(__name__)
 
 MAX_ESCAPE: float = 8 * GRID  # 10.16 mm from a pin to its escape point
 MAX_LINK_LENGTH: float = 60.0  # mm, total Manhattan length of one link
-_EPS: float = 1e-6
 
 
 @dataclass(frozen=True)
@@ -193,7 +193,7 @@ def find_links(
         links.append(Link(net.name, a, b))
 
     links.sort(key=lambda link: link.net)
-    logger.info("Detected %d sheet-scope links", len(links))
+    logger.info("Detected %d sheet-scope link candidates", len(links))
     return links
 
 

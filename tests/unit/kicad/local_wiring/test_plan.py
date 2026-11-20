@@ -332,6 +332,10 @@ def test_route_sheet_links_builds_keepouts_in_sorted_key_order(monkeypatch):
     import circuit_synth.kicad.sch_gen.local_wiring.plan as plan_module
 
     placed, lib, nets, items = _mid_scene()
+    # _mid_scene's keys (U1_U1, U2_U1) come out already alphabetical, so a
+    # pass-through of insertion order would satisfy the assertion below.
+    # Hand them over reverse-sorted so only an actual sort can pass.
+    items = {key: items[key] for key in sorted(items, reverse=True)}
     links = [Link("MID", PinRef("U1", "2"), PinRef("U2", "3"))]
     area = usable_area("A4")
     captured = {}

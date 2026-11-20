@@ -41,7 +41,7 @@ import os
 import time
 import uuid as uuid_module
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 log_level = os.environ.get("CIRCUIT_SYNTH_LOG_LEVEL", "WARNING")
 try:
@@ -316,7 +316,7 @@ class SchematicWriter:
         self._wiring_routed: List[wiring_plan.RoutedGroup] = []
         self._wiring_links: Optional[wiring_plan.RoutedLinks] = None
         self._wiring_pin_counts: Dict[str, int] = {}
-        self._wiring_excluded: set = set()
+        self._wiring_excluded: Set[str] = set()
 
         # Create KiCad API Schematic object using create() factory method
         self.schematic = Schematic.create(
@@ -1961,9 +1961,15 @@ class SchematicWriter:
         if self._wiring_links is not None:
             wiring = self._wiring_links.wiring
             self._write_wiring_result(wiring, nets_by_name)
+            # RoutedLinks.links holds every *candidate*, so reporting its
+            # length alone would read like success on a sheet where every
+            # link fell back to labels. The sheet router starts with an
+            # empty wired set and a routed link wires exactly its two
+            # pins, so wired_pins counts what actually got wires.
+            routed = len(wiring.wired_pins) // 2
             logger.info(
-                f"Wrote {len(self._wiring_links.links)} sheet links: "
-                f"{len(wiring.segments)} wires, "
+                f"Wrote {routed} of {len(self._wiring_links.links)} "
+                f"detected sheet links: {len(wiring.segments)} wires, "
                 f"{len(wiring.junctions)} junctions, "
                 f"{len(wiring.labels)} labels"
             )
