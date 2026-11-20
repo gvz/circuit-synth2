@@ -59,8 +59,12 @@ def with_layout(layout, placed=None, demoted=None):
             new_placed.pop(ref)
         else:
             new_placed[ref] = p
+    fan = {ref: path for ref, path in layout.fan.items() if ref in new_placed}
     return replace(
-        layout, placed=new_placed, demoted=set(layout.demoted) | set(demoted or ())
+        layout,
+        placed=new_placed,
+        demoted=set(layout.demoted) | set(demoted or ()),
+        fan=fan,
     )
 
 
@@ -187,7 +191,8 @@ def test_unwired_group_pin_forces_label_on_wired_net():
 def test_single_pin_net_produces_no_segments():
     """R10: J1.2 is the only placed pin of SIG_2 (R2 demoted)."""
     group, lib, nets, layout = adjacent_pins()
-    assert "R2" in layout.demoted
+    # R2 now gets a fan slot; demote it by hand to keep SIG_2 single-pin.
+    layout = with_layout(layout, placed={"R2": None}, demoted={"R2"})
     result = route_group(layout, group, lib, nets, ALWAYS)
     assert PinRef("J1", "2") not in result.wired_pins
     assert not [s for s in result.segments if s.net == "SIG_2"]

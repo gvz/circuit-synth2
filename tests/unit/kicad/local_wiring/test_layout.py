@@ -8,13 +8,22 @@ from local_wiring_cases import (
     N,
     R,
     adjacent_pins,
+    bridge_across_hub,
     build,
+    chain_reaches_hub,
     divider,
+    ldo_decoupling,
     ldo_power_rails,
     lib_pin,
+    series_loop,
+    skip_unconnected_hub_pin,
     transistor_switch,
+    two_hub_pins_one_net,
+    two_sided_header,
+    wide_header,
 )
 
+from circuit_synth.kicad.sch_gen.local_wiring.fanout import FAN_MAX_LENGTH
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import (
     GRID,
     pin_outward,
@@ -160,3 +169,151 @@ def test_validate_demotes_latest_colliding_and_orphaned_chain():
     assert set(placed) == {"H"}
     assert demoted == {"A", "B", "C"}
     assert order == []
+
+
+def _pin_point(lib, layout: GroupLayout, ref: str, number: str):
+    p = layout.placed[ref]
+    return pin_position(p.x, p.y, p.rotation, lib_pin(lib[ref], number))
+
+
+def _same_point(a, b) -> bool:
+    return a[0] == pytest.approx(b[0]) and a[1] == pytest.approx(b[1])
+
+
+def _path_length(path) -> float:
+    return sum(abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(path, path[1:]))
+
+
+def _assert_fan_paths_join_pins(group, lib, layout) -> None:
+    """Each fan path runs on grid, axis-aligned, from the hub pin to the satellite."""
+    sats = {s.ref: s for s in group.satellites}
+    for ref, path in layout.fan.items():
+        sat = sats[ref]
+        hub_point = _pin_point(lib, layout, sat.anchor.ref, sat.anchor.pin)
+        own_point = _pin_point(lib, layout, sat.ref, sat.own_pin)
+        assert _same_point(path[0], hub_point), ref
+        assert _same_point(path[-1], own_point), ref
+        assert _path_length(path) <= FAN_MAX_LENGTH + 1e-6, ref
+        for a, b in zip(path[:-1], path[1:]):
+            assert (a[0] == pytest.approx(b[0])) != (a[1] == pytest.approx(b[1]))
+            for v in (*a, *b):
+                assert abs(v / GRID - round(v / GRID)) * GRID < 1e-3
+
+
+def test_wide_header_places_every_satellite_in_a_fan():
+    group, lib, _, layout = wide_header(n=4)
+    assert layout.demoted == set()
+    assert len(layout.fan) == 4
+    _assert_fan_paths_join_pins(group, lib, layout)
+
+
+def test_wide_header_fan_is_capped_by_wire_length():
+    # 12 satellites at a 7.62 mm slot pitch need more than FAN_MAX_LENGTH for
+    # the far ones; those stay demoted and every fanned path is within the cap.
+    group, lib, _, layout = wide_header()
+    refs = {s.ref for s in group.satellites}
+    assert layout.fan
+    assert set(layout.fan) | layout.demoted == refs
+    assert set(layout.placed) - {group.hub} == set(layout.fan)
+    _assert_fan_paths_join_pins(group, lib, layout)
+
+
+@pytest.mark.parametrize("builder", [wide_header, two_sided_header, adjacent_pins])
+def test_fan_satellites_never_overlap_anything(builder):
+    group, lib, nets, layout = builder()
+    rects = placed_rects(group, lib, nets, layout)
+    for (a, ra), (b, rb) in itertools.combinations(rects.items(), 2):
+        assert not ra.intersects(rb, CLEARANCE), f"{a} overlaps {b}"
+    hub_rect = rects[group.hub]
+    sats = {s.ref: s for s in group.satellites}
+    for ref in layout.fan:
+        sat = sats[ref]
+        ox, oy = pin_outward(0, lib_pin(lib[group.hub], sat.anchor.pin))
+        r = rects[ref]
+        if ox < 0:
+            assert r.x2 <= hub_rect.x1, ref
+        elif ox > 0:
+            assert r.x1 >= hub_rect.x2, ref
+        elif oy < 0:
+            assert r.y2 <= hub_rect.y1, ref
+        else:
+            assert r.y1 >= hub_rect.y2, ref
+
+
+def test_two_sided_header_fans_each_side():
+    _, _, _, layout = two_sided_header()
+    directions = set()
+    for path in layout.fan.values():
+        (x0, _), (x1, _) = path[0], path[1]
+        directions.add(1 if x1 > x0 else -1)
+    assert directions == {1, -1}
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        divider,
+        transistor_switch,
+        ldo_decoupling,
+        ldo_power_rails,
+        bridge_across_hub,
+        two_hub_pins_one_net,
+        chain_reaches_hub,
+        series_loop,
+        skip_unconnected_hub_pin,
+    ],
+)
+def test_groups_without_collisions_have_no_fan(builder):
+    _, _, _, layout = builder()
+    assert layout.demoted == set()
+    assert layout.fan == {}
+
+
+def test_fan_translate_shifts_paths():
+    _, _, _, layout = wide_header()
+    moved = translate(layout, 5.08, -2.54)
+    assert set(moved.fan) == set(layout.fan)
+    for ref, path in layout.fan.items():
+        assert len(moved.fan[ref]) == len(path)
+        for p, q in zip(path, moved.fan[ref]):
+            assert q == (pytest.approx(p[0] + 5.08), pytest.approx(p[1] - 2.54))
+
+
+def _header_with_chain(chained: str):
+    """``wide_header(n=4)`` plus capacitor C1 chained to ``chained`` pin 2."""
+    nets = []
+    for i in range(1, 5):
+        nets.append(N(f"vdd_io_c_1v8_{i}", ("J1", str(i)), (f"R{i}", "1")))
+        out = (f"R{i}", "2")
+        if f"R{i}" == chained:
+            nets.append(N(f"OUT_{i}", out, ("C1", "1")))
+        else:
+            nets.append(N(f"OUT_{i}", out))
+    nets.append(N("GND", ("C1", "2"), power=True))
+    symbols = {"J1": "Connector_Generic:Conn_01x04", "C1": "Device:C"}
+    symbols.update({f"R{i}": R for i in range(1, 5)})
+    return build(symbols, nets)
+
+
+def test_chain_off_a_fan_candidate_stays_demoted():
+    _, _, _, plain = wide_header(n=4)
+    fanned = sorted(plain.fan)
+    assert fanned, "wide_header(n=4) has no fan candidate"
+    group, _, _, layout = _header_with_chain(fanned[0])
+    chain = next(s for s in group.satellites if s.ref == "C1")
+    assert chain.kind == "chain" and chain.anchor.ref == fanned[0]
+    assert "C1" in layout.demoted
+    assert "C1" not in layout.placed
+    assert fanned[0] in layout.fan
+
+
+def test_satellite_on_two_hub_pins_does_not_crash():
+    nets = [N(f"vdd_io_c_1v8_{i}", ("J1", str(i)), (f"R{i}", "1")) for i in range(1, 5)]
+    nets += [N(f"OUT_{i}", (f"R{i}", "2")) for i in (1, 3, 4)]
+    nets.append(N("OUT_2", ("R2", "2"), ("J1", "6")))
+    symbols = {"J1": "Connector_Generic:Conn_01x06"}
+    symbols.update({f"R{i}": R for i in range(1, 5)})
+    group, lib, nets, layout = build(symbols, nets)
+    refs = {s.ref for s in group.satellites}
+    assert (set(layout.placed) - {"J1"}) | layout.demoted == refs
+    assert set(layout.fan) <= set(layout.placed)

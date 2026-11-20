@@ -5,7 +5,11 @@ pin it shares with the hub faces that hub pin and is placed in line with it,
 so the connection becomes one straight wire. Chain members continue in line
 from the free pin of the satellite they hang off. Power-only satellites go in
 a row below the hub. A candidate that would overlap an already placed member
-is retried with a longer stub and finally demoted (left ungrouped).
+is retried with a longer stub. A stub satellite on a hub pin that still
+collides becomes a fan-out candidate: it is placed in a column beyond the
+hub side's free edge and joined by a precomputed path (``GroupLayout.fan``).
+Any other colliding candidate, and a fan-out candidate with no slot, is
+demoted (left ungrouped).
 
 Collision rectangles come from ``symbol_rect`` with a pin-to-net map that
 sizes pin labels: pins that this layout wires get no label (``"~"``), every
@@ -18,7 +22,17 @@ import itertools
 import logging
 import math
 from dataclasses import dataclass, field, replace
-from typing import Callable, Collection, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import (
+    Callable,
+    Collection,
+    Dict,
+    FrozenSet,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from .geometry import GRID, Rect, pin_outward, pin_position, snap, symbol_rect
 from .groups import Group, NetInfo, Satellite
@@ -32,6 +46,8 @@ POWER_PITCH: float = 7.62
 TRANSLATE_GRID: float = 2 * GRID
 NO_LABEL: str = "~"  # symbol_rect sizes no label for this pin text
 ROTATIONS: Tuple[int, ...] = (0, 90, 180, 270)
+
+Point = Tuple[float, float]
 
 
 @dataclass
@@ -52,9 +68,12 @@ class GroupLayout:
     placed: Dict[str, Placed]  # hub at (0, 0), rotation 0
     bbox: Rect  # union of symbol_rect(include_properties=True) of all placed
     demoted: Set[str] = field(default_factory=set)  # satellites not placed
+    # wire path per fan-out satellite, from the hub pin to the satellite's pin
+    fan: Dict[str, Tuple[Point, ...]] = field(default_factory=dict)
 
 
 def _lib_pin(lib_data: dict, number: str) -> dict:
+    """Return the library pin with ``number`` (``KeyError`` if missing)."""
     for pin in lib_data.get("pins", []):
         if str(pin.get("number")) == number:
             return pin
@@ -90,6 +109,7 @@ def _pin_net_map(
 
 
 def _pin_nets(nets: List[NetInfo]) -> Dict[Tuple[str, str], str]:
+    """Net name per (ref, pin) over all nets."""
     return {(p.ref, p.pin): net.name for net in nets for p in net.pins}
 
 
@@ -130,6 +150,18 @@ def _facing_rotation(own_pin: dict, toward: Tuple[int, int]) -> Optional[int]:
         if pin_outward(rot, own_pin) == toward:
             return rot
     return None
+
+
+def _outer_edge(rects: Sequence[Rect], outward: Tuple[int, int]) -> float:
+    """Furthest extent of ``rects`` along ``outward``, on the outward axis."""
+    ox, oy = outward
+    if ox < 0:
+        return min(r.x1 for r in rects)
+    if ox > 0:
+        return max(r.x2 for r in rects)
+    if oy < 0:
+        return min(r.y1 for r in rects)
+    return max(r.y2 for r in rects)
 
 
 def _validate(
@@ -196,16 +228,19 @@ def layout_group(
     placed: Dict[str, Placed] = {hub: Placed(hub, 0.0, 0.0, 0)}
     order: List[Satellite] = []  # placed satellites in placement order
     demoted: Set[str] = set()
+    fan_candidates: List[Tuple[Satellite, int]] = []  # (satellite, rotation)
     power_index = 0
     power_y: Optional[float] = None  # shared origin y of the power row
 
     def placed_rects(wired: Set[Tuple[str, str]]) -> Dict[str, Rect]:
+        """Collision rects of all placed members, in layout coordinates."""
         return {
             ref: rect(ref, p.rotation, wired).translated(p.x, p.y)
             for ref, p in placed.items()
         }
 
     def free(candidate: Rect, wired: Set[Tuple[str, str]]) -> bool:
+        """True if ``candidate`` keeps clearance from every placed rect."""
         # Only placed satellites count as wired, so a pin whose satellite is
         # not (yet) placed keeps its label; rects only shrink as wires are
         # added, which keeps earlier checks valid.
@@ -264,8 +299,83 @@ def layout_group(
                 order.append(sat)
                 break
         else:
-            logger.debug("Satellite %s collides at every stub length; demoted", sat.ref)
-            demoted.add(sat.ref)
+            if sat.kind == "stub" and sat.anchor.ref == hub:
+                logger.debug(
+                    "Satellite %s collides at every stub length; fan-out candidate",
+                    sat.ref,
+                )
+                fan_candidates.append((sat, rot))
+            else:
+                logger.debug(
+                    "Satellite %s collides at every stub length; demoted", sat.ref
+                )
+                demoted.add(sat.ref)
+
+    fan: Dict[str, Tuple[Point, ...]] = {}
+
+    def place_fans() -> None:
+        """Place the fan-out candidates, one fan per hub side.
+
+        A side's free edge is the furthest outward extent of every placed
+        rect, the hub's sized with all still pending candidates counted as
+        wired. If ``allocate_fan`` gives a candidate no slot, that candidate
+        is dropped and the side is allocated again, since its hub label
+        comes back and may move the edge.
+        """
+        from .fanout import allocate_fan
+
+        alive = [sat for sat, _ in fan_candidates]
+        sides: Dict[Tuple[int, int], List[Tuple[Satellite, int]]] = {}
+        for sat, rot in fan_candidates:
+            side = pin_outward(0, _lib_pin(lib[hub], sat.anchor.pin))
+            sides.setdefault(side, []).append((sat, rot))
+        for side in sorted(sides):
+            cands = sides[side]
+            on_x = side[0] != 0
+            while True:
+                wired = _wired_pins(order + alive)
+                edge = _outer_edge(list(placed_rects(wired).values()), side)
+                points = [
+                    pin_position(0.0, 0.0, 0, _lib_pin(lib[hub], s.anchor.pin))
+                    for s, _ in cands
+                ]
+                cand_rects = [rect(s.ref, rot, wired) for s, rot in cands]
+                sizes = [r.height if on_x else r.width for r in cand_rects]
+                slots = allocate_fan(points, sizes, side, edge)
+                dropped = [c for c, slot in zip(cands, slots) if slot is None]
+                if not dropped:
+                    break
+                for sat, _ in dropped:
+                    logger.debug("Fan-out has no slot for %s; demoted", sat.ref)
+                    demoted.add(sat.ref)
+                    alive.remove(sat)
+                cands = [c for c, slot in zip(cands, slots) if slot is not None]
+                if not cands:
+                    break
+            for (sat, rot), slot in zip(cands, slots):
+                assert slot is not None
+                wired = _wired_pins(order + alive)
+                own_pin = _lib_pin(lib[sat.ref], sat.own_pin)
+                px, py = pin_position(0.0, 0.0, rot, own_pin)
+                x = snap(slot.pin_point[0] - px)
+                y = snap(slot.pin_point[1] - py)
+                if free(rect(sat.ref, rot, wired).translated(x, y), wired):
+                    placed[sat.ref] = Placed(sat.ref, x, y, rot)
+                    order.append(sat)
+                    fan[sat.ref] = slot.path
+                else:
+                    logger.debug("Fan-out slot of %s collides; demoted", sat.ref)
+                    demoted.add(sat.ref)
+                    alive.remove(sat)
+        logger.info(
+            "Fan-out placed %d of %d satellites on %s",
+            len(fan),
+            len(fan_candidates),
+            hub,
+        )
+
+    if fan_candidates:
+        place_fans()
 
     _validate(placed, order, demoted, lambda w: placed_rects(w))
 
@@ -282,7 +392,10 @@ def layout_group(
         len(placed),
         len(demoted),
     )
-    return GroupLayout(hub, placed, bbox, demoted)
+    for ref in list(fan):
+        if ref not in placed:  # removed by _validate
+            del fan[ref]
+    return GroupLayout(hub, placed, bbox, demoted, fan)
 
 
 def translate(layout: GroupLayout, dx: float, dy: float) -> GroupLayout:
@@ -295,6 +408,14 @@ def translate(layout: GroupLayout, dx: float, dy: float) -> GroupLayout:
         ref: replace(p, x=round(p.x + dx, 4), y=round(p.y + dy, 4))
         for ref, p in layout.placed.items()
     }
+    fan = {
+        ref: tuple((round(x + dx, 4), round(y + dy, 4)) for x, y in path)
+        for ref, path in layout.fan.items()
+    }
     return GroupLayout(
-        layout.hub, placed, layout.bbox.translated(dx, dy), set(layout.demoted)
+        layout.hub,
+        placed,
+        layout.bbox.translated(dx, dy),
+        set(layout.demoted),
+        fan,
     )

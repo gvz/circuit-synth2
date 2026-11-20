@@ -184,6 +184,36 @@ def skip_unconnected_hub_pin():
     )
 
 
+def _header_with_resistors(symbol: str, n: int, net_prefix: str):
+    """Hub ``J1`` (``symbol``) with ``R1..Rn``, each on its own hub pin.
+
+    ``Ri`` pin 1 shares net ``f"{net_prefix}{i}"`` with ``J1`` pin ``i``;
+    ``Ri`` pin 2 is alone on ``f"OUT_{i}"``.
+    """
+    nets = []
+    for i in range(1, n + 1):
+        nets.append(N(f"{net_prefix}{i}", ("J1", str(i)), (f"R{i}", "1")))
+        nets.append(N(f"OUT_{i}", (f"R{i}", "2")))
+    symbols = {"J1": symbol}
+    symbols.update({f"R{i}": R for i in range(1, n + 1)})
+    return build(symbols, nets)
+
+
+def wide_header(n: int = 12, net_prefix: str = "vdd_io_c_1v8_"):
+    """Single-row header whose adjacent pins each drive a series resistor.
+
+    With long net names no inline stub fits, so the satellites need a fan.
+    """
+    return _header_with_resistors(f"Connector_Generic:Conn_01x{n:02d}", n, net_prefix)
+
+
+def two_sided_header():
+    """Two-row header (pins on both sides) with 12 series resistors."""
+    return _header_with_resistors(
+        "Connector_Generic:Conn_02x06_Odd_Even", 12, "vdd_io_c_1v8_"
+    )
+
+
 def lib_pin(lib_data, number):
     """Return the library pin dict with this number."""
     return next(p for p in lib_data["pins"] if p["number"] == number)
@@ -329,6 +359,8 @@ GROUP_FIXTURES = {
     "chain_reaches_hub": chain_reaches_hub,
     "series_loop": series_loop,
     "skip_unconnected_hub_pin": skip_unconnected_hub_pin,
+    "wide_header": wide_header,
+    "two_sided_header": two_sided_header,
 }
 
 _EPS = 1e-6
