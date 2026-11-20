@@ -14,11 +14,18 @@ and does nothing for a large one. On the `pcb_design_test` board
 25 strap resistors and 3 capacitors. It produces **0 wires and 223
 labels**. Two limits cause this:
 
-1. **Satellites must sit in line with their hub pin.** Hub pins are 2.54 mm
-   apart, and a rotated two-pin part plus its 1.27 mm clearance is taller
-   than that. Neighbouring satellites collide at every stub length
-   (`STUB_LENGTHS` = 2.54 / 7.62 / 12.7 mm) and are demoted to labels
-   (`layout.py`, "collides at every stub length": 25 of 25 on that sheet).
+1. **Satellites must sit in line with their hub pin, within 12.7 mm.** Two
+   things collide at every stub length (`STUB_LENGTHS` = 2.54 / 7.62 /
+   12.7 mm), and the part is demoted to a label (`layout.py`, "collides at
+   every stub length": 25 of 25 on that sheet). Measured on a 12-pin
+   header with 12 resistors:
+   - *Neighbours:* a satellite's collision rectangle is 4.32 mm wide plus
+     1.27 mm clearance, taller than the 2.54 mm pin pitch, so only every
+     third pin can hold one (4 of 12 placed with 4-character net names).
+   - *The hub's own label rectangle:* `symbol_rect` is one rectangle sized by
+     the longest net-name label on that side. With 12-character names it
+     reaches 28.7 mm out, past the longest stub, so **0 of 12** are placed.
+     This is the case on the real board and the larger effect.
 2. **The escape budget is too small.** A pin may travel at most
    `MAX_ESCAPE` = 10.16 mm to leave its item (`links.py:55`), but the item's
    keepout is sized for every connected pin's net label, including the
@@ -38,9 +45,10 @@ be followed with the eye. Labels stay for connections between groups.
   and golden files are unchanged.
 - Sheet-scope link keepouts are rebuilt without the label of the pin being
   wired, so net-name length no longer decides whether a link routes.
-- On the `lan9645_switch` sheet at least 20 of the 25 strap resistors are
-  wired (proposed threshold; the number is measured, then fixed in the
-  plan).
+- On the `lan9645_switch` sheet at least 15 of the 25 strap resistors are
+  wired (proposed threshold, lowered from 20 after measuring: wires there
+  are at least 30 mm long because the satellites must clear the hub's
+  28.7 mm label zone; the real count is measured in the last plan task).
 
 ## Non-goals
 
@@ -99,27 +107,40 @@ through property text (follow-ups doc).
 
 ### 1. Fan-out placement (`layout.py`)
 
-- Inline placement runs first and is unchanged. A satellite that gets
-  demoted for collision becomes a fan-out candidate instead.
-- Candidates on one hub side are sorted by hub pin position. Slots are
-  allocated outward from the hub in the same order, at a pitch of the
-  tallest candidate rect plus `CLEARANCE`, in a column placed beyond the
-  furthest inline satellite on that side.
-- A candidate that finds no slot, or has no rotation that faces the slot,
-  stays demoted.
+- Inline placement runs first and is unchanged. A stub satellite on a hub
+  pin that gets demoted for collision becomes a fan-out candidate.
+  Chain members hanging off a candidate stay demoted.
+- Candidates are grouped by the hub pin's outward direction (one fan per
+  hub side). A fan's column starts beyond the *free edge* of its side:
+  the hub's collision rectangle (so past its label zone) and every placed
+  satellite on that side.
+- Candidates are sorted along the side. Slot rows are pushed forward in
+  that order: a slot is the candidate's own pin row, or, if that is
+  within one pitch of the previous slot, the previous slot plus the pitch.
+  The pitch is the satellite rectangle's cross-axis extent plus
+  `CLEARANCE`, rounded up to 2.54 mm. Every jog therefore goes the same
+  way.
+- A candidate whose slot equals its pin row gets a straight wire. Every
+  other candidate gets one lane, in a gutter of 2.54 mm lanes between the
+  free edge and the column. A candidate whose total wire would exceed
+  `FAN_MAX_LENGTH` (60 mm, the same as `MAX_LINK_LENGTH`) stays demoted.
+  Lane sharing between non-overlapping jogs is not done; it is the first
+  thing to add if the measured count is short.
+- A candidate with no rotation that faces its slot, or whose rectangle
+  collides there, stays demoted.
 - The group's `bbox` includes the slots, so the placer reserves the space.
 
 ### 2. Fan-out routing (`wires.py`)
 
-- New step between "stub and chain links" and "remaining islands": for each
-  fan-out satellite, route its hub-pin net as a Z-path with the vertical
-  jog in a lane between the hub and the slot column.
-- Lane order is chosen so no two Z-paths cross: lanes nearest the hub go to
-  the pins farthest from the middle of the run, because a jog then spans
-  only the rows beyond its own pin. The builder confirms this with a test
-  of 12 adjacent pins.
-- Each Z-path goes through `Router.try_path`; a rejection leaves that pin
-  to a label as today.
+- New step after "stub and chain links": for each fan-out satellite, add
+  its precomputed path (2 points if straight, 4 points for the jog) through
+  `Router.try_path`; a rejection leaves that pin to a label as today. A
+  stored path whose end points no longer match the pins is ignored.
+- Lane order: lanes get nearer the hub as the candidate index grows
+  (later candidates inner). Checked by hand for the nesting case in which
+  one pin's row lies inside an earlier jog's span: the inner lane is the
+  only order in which no two paths cross or share a row segment. A test of
+  12 adjacent pins confirms it.
 
 ### 3. Keepouts without the wired pin's label (`links.py`, `plan.py`)
 
@@ -146,8 +167,9 @@ recompute per side. `MAX_ESCAPE` stays at 10.16 mm.
   Z-paths were reverted for length; here the run is local and bounded.
 - Strap resistors on `lan9645_switch` are the target case; the other sheets
   need connectivity-aware placement and are not addressed.
-- Two phases, each releasable on its own: (1) fan-out, (2) keepouts.
-- Not committed yet; commit once you approve.
+- Two phases, each releasable on its own: (1) fan-out, (2) keepouts. They
+  get separate plans: phase 2 needs its own small design and is easier to
+  judge once phase 1 has been measured on the real board.
 
 ## Left to the builder
 
