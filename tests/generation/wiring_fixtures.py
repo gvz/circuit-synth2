@@ -87,6 +87,26 @@ def adjacent_pins():
         r[2] += out
 
 
+@circuit(name="wide_header")
+def wide_header():
+    """Twelve-pin header driving twelve resistors over long-named nets.
+
+    The 10-character net names make the hub's label zone block inline
+    placement, so satellites must go to the fan-out column.
+    """
+    j1 = Component(
+        symbol="Connector_Generic:Conn_01x12",
+        ref="J1",
+        footprint="Connector_PinHeader_2.54mm:PinHeader_1x12_P2.54mm_Vertical",
+    )
+    for n in range(1, 13):
+        r = _r(f"R{n}")
+        sig, out = Net(f"VDD_IO_C_{n}"), Net(f"OUT_{n}")
+        j1[n] += sig
+        r[1] += sig
+        r[2] += out
+
+
 @circuit(name="bridge_across_hub")
 def bridge_across_hub():
     """Capacitor bridging two pin nets of an LM317."""
@@ -364,6 +384,7 @@ FIXTURES: Dict[str, Callable[[], object]] = {
         "transistor_switch": transistor_switch,
         "divider_feedback": divider_feedback,
         "adjacent_pins": adjacent_pins,
+        "wide_header": wide_header,
         "bridge_across_hub": bridge_across_hub,
         "two_sheet_shared": two_sheet_shared,
         "no_hub": no_hub,

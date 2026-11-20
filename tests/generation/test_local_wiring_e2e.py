@@ -94,6 +94,23 @@ def test_adjacent_pins_wire_what_fits(tmp_path):
     assert proj.root_sch.read_text().count("(wire") >= 1
 
 
+def test_wide_header_is_wired_not_labelled(tmp_path):
+    """Long net names block inline placement; the fan column must wire them.
+
+    The 60 mm wire cap leaves part of the header labelled, so the check is a
+    floor on wired nets rather than all twelve.
+    """
+    proj = generate(FIXTURES["wide_header"], tmp_path / "wire", draw_wires=True)
+    text = proj.root_sch.read_text()
+    label_text = generate(FIXTURES["wide_header"], tmp_path / "label").root_sch
+    assert label_text.read_text().count("(wire") == 0
+    nets = [f"VDD_IO_C_{n}" for n in range(1, 13)]
+    wired = [n for n in nets if not re.search(LABEL.format(n), text)]
+    print(f"wires={text.count('(wire')} wired={len(wired)} labelled={12 - len(wired)}")
+    assert len(wired) >= 5
+    assert text.count("(wire") >= len(wired)
+
+
 def test_no_hub_identical_to_label_mode(tmp_path):
     """R1/R2/C1 have no hub, so the endpoint pin-count floor alone never
     excluded them -- they fail on geometry, not eligibility. Device:R and
@@ -258,6 +275,7 @@ def test_label_mode_goldens_exist_for_the_new_fixtures():
     golden = Path(__file__).parent / "golden"
     for name in (
         "hub_to_hub",
+        "wide_header",
         "link_past_power",
         "link_shared_with_sheet",
         "link_long_net_name",
