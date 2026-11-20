@@ -1,0 +1,124 @@
+"""Tests for the pure fan-out slot and lane allocation."""
+
+from typing import List, Optional, Tuple
+
+import pytest
+
+from circuit_synth.kicad.sch_gen.local_wiring.fanout import FanSlot, allocate_fan
+from circuit_synth.kicad.sch_gen.local_wiring.geometry import GRID, snap
+
+Point = Tuple[float, float]
+SIZE = 4.32
+PITCH = 2.54
+EDGE_GAP = 20.0
+
+
+def _scenario(
+    outward: Tuple[int, int], rows: List[float], max_length: Optional[float] = None
+) -> Tuple[List[Point], float, List[Optional[FanSlot]]]:
+    """Build hub points for ``outward`` (rows along the cross axis) and allocate."""
+    base = 101.6
+    s = outward[0] + outward[1]
+    pts: List[Point] = []
+    for r in rows:
+        r = snap(r)
+        pts.append((base, r) if outward[0] else (r, base))
+    edge = base + s * EDGE_GAP
+    # 12 adjacent candidates displace the last by ~56 mm, so the default
+    # 60 mm cap would legitimately reject it; lift the cap unless asked.
+    kwargs = {"max_length": 500.0 if max_length is None else max_length}
+    slots = allocate_fan(pts, [SIZE] * len(pts), outward, edge, **kwargs)
+    return pts, edge, slots
+
+
+def _cross(p: Point, outward: Tuple[int, int]) -> float:
+    return p[1] if outward[0] else p[0]
+
+
+def _out(p: Point, outward: Tuple[int, int]) -> float:
+    return p[0] if outward[0] else p[1]
+
+
+def _segments(path):
+    return list(zip(path[:-1], path[1:]))
+
+
+def _seg_touch(a, b) -> bool:
+    (ax1, ay1), (ax2, ay2) = a
+    (bx1, by1), (bx2, by2) = b
+    return not (
+        max(ax1, ax2) < min(bx1, bx2) - 1e-6
+        or max(bx1, bx2) < min(ax1, ax2) - 1e-6
+        or max(ay1, ay2) < min(by1, by2) - 1e-6
+        or max(by1, by2) < min(ay1, ay2) - 1e-6
+    )
+
+
+def _paths_touch(a, b) -> bool:
+    """True when any segment of ``a`` touches any segment of ``b``."""
+    return any(_seg_touch(sa, sb) for sa in _segments(a) for sb in _segments(b))
+
+
+def _on_grid(v: float) -> bool:
+    return abs(v / GRID - round(v / GRID)) < 1e-3
+
+
+ROWS_12 = [50.8 + 2.54 * i for i in range(12)]
+OUTWARDS = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+
+def test_spaced_candidates_get_straight_paths():
+    rows = [50.8 + 7.62 * i for i in range(4)]
+    pts, _, slots = _scenario((1, 0), rows)
+    for p, slot in zip(pts, slots):
+        assert slot is not None
+        assert len(slot.path) == 2
+        assert slot.path[0] == p
+        assert slot.pin_point[1] == p[1]
+
+
+@pytest.mark.parametrize("outward", OUTWARDS)
+def test_adjacent_candidates_fan_out_without_touching(outward):
+    pts, _, slots = _scenario(outward, ROWS_12)
+    assert all(isinstance(s, FanSlot) for s in slots)
+    cross = [_cross(s.pin_point, outward) for s in slots]
+    for a, b in zip(cross, cross[1:]):
+        assert b - a >= 7.62 - 1e-6
+    for i in range(len(slots)):
+        for j in range(i + 1, len(slots)):
+            assert not _paths_touch(slots[i].path, slots[j].path)
+    for s in slots:
+        for p in s.path:
+            assert _on_grid(p[0]) and _on_grid(p[1])
+        assert s.path[-1] == s.pin_point
+
+
+@pytest.mark.parametrize("outward", OUTWARDS)
+def test_later_candidates_get_inner_lanes(outward):
+    _, _, slots = _scenario(outward, ROWS_12)
+    sign = outward[0] + outward[1]
+    lanes = [_out(s.path[1], outward) * sign for s in slots if len(s.path) == 4]
+    assert len(lanes) >= 2
+    for a, b in zip(lanes, lanes[1:]):
+        assert b < a
+
+
+def test_over_length_candidate_is_none():
+    _, _, full = _scenario((1, 0), ROWS_12)
+    _, _, cut = _scenario((1, 0), ROWS_12, max_length=25.0)
+    assert cut[-1] is None
+    assert any(s is None for s in cut)
+    kept = [s for s in cut if s is not None]
+    assert kept
+    n = len(kept)
+    for a, b in zip(full[:n], cut[:n]):
+        assert b is not None
+        assert a.pin_point[1] == b.pin_point[1]
+
+
+@pytest.mark.parametrize("outward", OUTWARDS)
+def test_every_outward_direction(outward):
+    pts, edge, slots = _scenario(outward, ROWS_12)
+    sign = outward[0] + outward[1]
+    for s in slots:
+        assert (_out(s.pin_point, outward) - edge) * sign > 0
