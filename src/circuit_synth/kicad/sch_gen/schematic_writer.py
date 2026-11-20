@@ -1241,6 +1241,16 @@ class SchematicWriter:
         child sheets are placement items whether or not a group exists, so
         this must not key off group planning.
 
+        Fails closed: the link router has no autorouter and is only safe
+        because every placement item on the sheet has a keepout, which is
+        what makes the space between keepouts known-empty. If any item
+        cannot be given one -- no symbol pin data, no text-flow cell --
+        this logs a warning naming the item and abandons the whole pass,
+        leaving ``self._wiring_links`` at ``None`` so the sheet falls back
+        to labels everywhere. Routing against an incomplete obstacle map
+        would instead risk a wire landing on an unseen pin and silently
+        shorting two nets.
+
         Args:
             placement_map: Text-flow result, item key -> (center_x, center_y).
             reserved: Text-flow cell size per item key, (width, height).
@@ -1267,8 +1277,18 @@ class SchematicWriter:
         for comp in self.schematic.components:
             ref = comp.reference
             lib_data = self._wiring_lib.get(ref)
-            if lib_data is None:
-                continue  # no pin geometry: not routable, not a keepout either
+            if not lib_data:
+                # No pin geometry here, so no keepout can be built -- but
+                # KiCad draws this symbol from its own cache (get_symbol_cache)
+                # and may well give it pins. Routing on would treat that
+                # symbol's cell as free space.
+                logger.warning(
+                    "Sheet link routing abandoned: component %s has no symbol "
+                    "pin data, so it cannot be given a keepout; this sheet "
+                    "falls back to labels",
+                    ref,
+                )
+                return
             if ref not in self._wiring_excluded:
                 placed[ref] = Placed(
                     ref, comp.position.x, comp.position.y, comp.rotation
@@ -1278,11 +1298,12 @@ class SchematicWriter:
             key = f"{ref}_U{getattr(comp, 'unit', 1)}"
             if key not in placement_map or key not in reserved:
                 logger.warning(
-                    "Standalone item %s has no text-flow cell; "
-                    "links will not route around it",
+                    "Sheet link routing abandoned: standalone item %s has no "
+                    "text-flow cell, so it cannot be given a keepout; this "
+                    "sheet falls back to labels",
                     key,
                 )
-                continue
+                return
             pin_net_map = {
                 str(pin.get("number")): pin_nets[(ref, str(pin.get("number")))]
                 for pin in lib_data.get("pins", [])
@@ -1291,6 +1312,12 @@ class SchematicWriter:
             symbol = symbol_rect(lib_data, comp.rotation, pin_net_map, True).translated(
                 comp.position.x, comp.position.y
             )
+            # cell_rect rebuilds the reserved cell around the *post-snap*
+            # centre text-flow wrote back, not the raw centre it reserved
+            # against, so this box can sit up to 1.27 mm (half the 2.54 mm
+            # snap grid) off the cell text flow actually reserved on each
+            # axis. The union with the symbol rect is what keeps the keepout
+            # covering the symbol regardless.
             items[key] = wiring_plan.link_item(
                 key,
                 [ref],
@@ -1300,7 +1327,17 @@ class SchematicWriter:
         for child in getattr(self.circuit, "child_instances", None) or []:
             key = child.get("placement_ref")
             if not key or key not in placement_map:
-                continue
+                # Sheets have drawable pins; without a cell there is no
+                # keepout to put them out of a link's reach.
+                logger.warning(
+                    "Sheet link routing abandoned: child sheet %s has no "
+                    "text-flow cell, so it cannot be given a keepout; this "
+                    "sheet falls back to labels",
+                    key or child.get("sub_name", "<unnamed>"),
+                )
+                return
+            # Same post-snap caveat as the standalone cell above, except a
+            # sheet's keepout is this cell alone.
             items[key] = wiring_plan.link_item(
                 key,
                 (),
