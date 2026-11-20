@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from local_wiring_cases import (
     GROUP_FIXTURES,
+    N,
     R,
     adjacent_pins,
     assert_wiring_is_electrically_sound,
@@ -19,10 +20,12 @@ from local_wiring_cases import (
 )
 
 from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
+from circuit_synth.kicad.sch_gen.local_wiring import wires
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import pin_position
 from circuit_synth.kicad.sch_gen.local_wiring.groups import PinRef
 from circuit_synth.kicad.sch_gen.local_wiring.layout import Placed, translate
 from circuit_synth.kicad.sch_gen.local_wiring.wires import (
+    MAX_JOIN_LENGTH,
     LabelAnchor,
     Segment,
     WiringResult,
@@ -314,6 +317,90 @@ def test_unjoinable_island_is_unwired_and_net_labelled():
     # R9: J1.8 and R2.1 fall back to labels, so the wired island needs one too
     assert [lab.net for lab in result.labels] == ["SIG"]
     assert_wiring_is_electrically_sound(result, walled, lib, nets)
+
+
+def _join_case(x: float, y: float):
+    """Net SIG = J1.1, R1.1 (stub) and a loose resistor X pin 1 placed at (x, y).
+
+    X sits above and to the left of the hub, far from every other part, so the
+    router area (enlarged here) never limits the join. Returns
+    ``(group, lib, nets, layout)``.
+    """
+    group, lib, _, layout = two_hub_pins_one_net()
+    nets = [
+        N("SIG", ("J1", "1"), ("R1", "1"), ("X", "1")),
+        N("A", ("R1", "2")),
+        N("B", ("R2", "2")),
+        N("Y", ("X", "2")),
+    ]
+    lib = dict(lib)
+    lib["X"] = SymbolLibCache.get_symbol_data(R)
+    placed = with_layout(layout, placed={"X": Placed("X", x, y, 0)})
+    placed = replace(
+        placed, bbox=replace(layout.bbox, x1=-300, y1=-300, x2=300, y2=300)
+    )
+    return group, lib, nets, placed
+
+
+def _sig_length(result) -> float:
+    """Total wire length of net SIG."""
+    return sum(
+        abs(s.x2 - s.x1) + abs(s.y2 - s.y1) for s in result.segments if s.net == "SIG"
+    )
+
+
+X1 = PinRef("X", "1")
+
+
+def test_far_island_is_labelled_not_joined():
+    """A third pin whose join would exceed MAX_JOIN_LENGTH stays on a label."""
+    group, lib, nets, layout = _join_case(-40.64, -50.8)
+    result = route_group(layout, group, lib, nets, NEVER)
+    assert result.wired_pins == {PinRef("J1", "1"), PinRef("R1", "1")}
+    assert X1 not in result.wired_pins
+    assert [lab.net for lab in result.labels] == ["SIG"]
+    assert _sig_length(result) < MAX_JOIN_LENGTH
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_near_island_is_still_joined():
+    """The same net with the third pin well inside the cap is joined as before."""
+    group, lib, nets, layout = _join_case(0.0, -30.48)
+    result = route_group(layout, group, lib, nets, NEVER)
+    assert result.wired_pins == {PinRef("J1", "1"), PinRef("R1", "1"), X1}
+    assert result.labels == []
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_join_at_the_cap_is_accepted(monkeypatch):
+    """A join exactly as long as the cap is accepted; one grid step over is not.
+
+    No satellite position makes a join exactly 60.0 mm (pin offsets are not
+    multiples of the 1.27 mm grid), so the cap is set to the measured length
+    of a real join and then to one grid step below it.
+    """
+    group, lib, nets, layout = _join_case(0.0, -50.8)
+    monkeypatch.setattr(wires, "MAX_JOIN_LENGTH", 1000.0)
+    base = _sig_length(route_group(layout, group, lib, nets, NEVER))
+    stub = 7.62  # the J1.1-R1.1 stub that exists without the join
+    join = base - stub
+    assert 0 < join < 100
+
+    monkeypatch.setattr(wires, "MAX_JOIN_LENGTH", join)
+    at_cap = route_group(layout, group, lib, nets, NEVER)
+    assert X1 in at_cap.wired_pins
+    assert_wiring_is_electrically_sound(at_cap, layout, lib, nets)
+
+    monkeypatch.setattr(wires, "MAX_JOIN_LENGTH", join - 1.27)
+    over = route_group(layout, group, lib, nets, NEVER)
+    assert X1 not in over.wired_pins
+    assert [lab.net for lab in over.labels] == ["SIG"]
+    assert_wiring_is_electrically_sound(over, layout, lib, nets)
+
+
+def test_join_cap_value():
+    """The cap is 60 mm."""
+    assert MAX_JOIN_LENGTH == 60.0
 
 
 def _fan_pins(group, layout):

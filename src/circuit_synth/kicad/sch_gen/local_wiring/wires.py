@@ -33,12 +33,17 @@ from .router import (
 )
 from .router import junctions as _junctions
 from .router import nearest_on as _nearest_on
+from .router import path_length as _path_length
 from .router import paths as _paths
 from .router import place_label as _place_label
 
 logger = logging.getLogger(__name__)
 
 Island = Tuple[List[PinRef], List[int]]  # pins, indices into router.segments
+
+# Longest wire (mm) step 2 may draw to join one island onto another. A longer
+# join is not worth the clutter; the island's pins fall back to labels.
+MAX_JOIN_LENGTH: float = 60.0
 
 
 def _islands(router: "_Router", net: str, pins: List[PinRef]) -> List[Island]:
@@ -108,7 +113,11 @@ def _main_island(islands: List[Island]) -> Optional[Island]:
 
 
 def _join(router: "_Router", net: str, island: Island, main: Island) -> bool:
-    """Route one wire path from a pin of ``island`` onto ``main``."""
+    """Route one wire path from a pin of ``island`` onto ``main``.
+
+    A path longer than ``MAX_JOIN_LENGTH`` is skipped; if every candidate is
+    skipped or blocked the island stays separate (and ``_settle`` drops it).
+    """
     main_segs = [router.segments[i] for i in main[1]]
     for pin in island[0]:
         p = router.pin_point[pin]
@@ -119,8 +128,19 @@ def _join(router: "_Router", net: str, island: Island, main: Island) -> bool:
             points = {router.pin_point[q] for q in main[0]}
         targets = sorted(points, key=lambda q: (abs(q[0] - p[0]) + abs(q[1] - p[1]), q))
         for q in targets:
-            if any(router.try_path(path, net) for path in _paths(p, q)):
-                return True
+            for path in _paths(p, q):
+                length = _path_length(path)
+                if length > MAX_JOIN_LENGTH + 1e-6:
+                    logger.debug(
+                        "Join of %s at %s skipped: %.2f mm exceeds %.2f mm",
+                        net,
+                        pin,
+                        length,
+                        MAX_JOIN_LENGTH,
+                    )
+                    continue
+                if router.try_path(path, net):
+                    return True
     return False
 
 
