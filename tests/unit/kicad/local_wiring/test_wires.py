@@ -1,5 +1,6 @@
 """Tests for wire routing inside a local-wiring group (real KiCad symbol data)."""
 
+import logging
 from dataclasses import replace
 
 import pytest
@@ -14,6 +15,7 @@ from local_wiring_cases import (
     two_hub_pins_one_net,
     two_sided_header,
     wide_header,
+    wide_header_with_third_pin,
 )
 
 from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
@@ -390,3 +392,63 @@ def test_two_sided_header_is_electrically_sound():
     for needs in (ALWAYS, NEVER):
         result = route_group(layout, group, lib, nets, needs)
         assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+@pytest.mark.parametrize("builder", [wide_header, two_sided_header])
+def test_straight_fan_paths_are_not_reported_as_rejected(builder, caplog):
+    """A straight fan path is already wired in step 1; step 1b must skip it."""
+    group, lib, nets, layout = builder()
+    with caplog.at_level(
+        logging.DEBUG, logger="circuit_synth.kicad.sch_gen.local_wiring"
+    ):
+        result = route_group(layout, group, lib, nets, NEVER)
+    assert not [r for r in caplog.records if "rejected by the router" in r.getMessage()]
+    assert _fan_pins(group, layout) <= result.wired_pins
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def _wired_pin_pieces(result, layout, lib, net, pins) -> int:
+    """Number of connected pieces ``pins`` form through the segments of ``net``.
+
+    Segments are connected where an endpoint of one lies on the other; a pin
+    joins every segment it lies on.
+    """
+    segs = [s for s in result.segments if s.net == net]
+    parent = list(range(len(segs) + len(pins)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, a in enumerate(segs):
+        for j in range(i + 1, len(segs)):
+            b = segs[j]
+            if any(on_segment(p, b) for p in endpoints(a)) or any(
+                on_segment(p, a) for p in endpoints(b)
+            ):
+                parent[find(i)] = find(j)
+    for k, pin in enumerate(pins):
+        pt = pin_point(layout, lib, pin.ref, pin.pin)
+        touching = [i for i, s in enumerate(segs) if on_segment(pt, s)]
+        assert touching, f"wired pin {pin} touches no segment"
+        for i in touching:
+            parent[find(len(segs) + k)] = find(i)
+    return len({find(len(segs) + k) for k in range(len(pins))})
+
+
+@pytest.mark.parametrize("needs", [ALWAYS, NEVER], ids=["label", "no_label"])
+def test_fanned_net_with_third_pin_is_one_piece(needs):
+    """A net with a fanned pin and a second hub pin stays electrically one piece."""
+    group, lib, nets, layout = wide_header_with_third_pin()
+    assert "R1" in layout.fan
+    result = route_group(layout, group, lib, nets, needs)
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+    net = "vdd_io_c_1v8_1"
+    assert PinRef("R1", "1") in result.wired_pins
+    wired = [
+        p for p in next(n for n in nets if n.name == net).pins if p in result.wired_pins
+    ]
+    assert PinRef("J1", "1") in wired
+    assert _wired_pin_pieces(result, layout, lib, net, wired) == 1

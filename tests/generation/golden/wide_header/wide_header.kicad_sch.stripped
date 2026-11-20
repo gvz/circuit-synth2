@@ -2041,7 +2041,7 @@
 		)
 		(uuid X)
 	)
-	(text_box "Twelve-pin header driving twelve resistors over long-named nets.\n\nThe 10-character net names make the hub's label zone block inline\nplacement, so satellites must go to the fan-out column."
+	(text_box "Twelve-pin header driving twelve resistors over long-named nets.\n\nThe 10 to 11 character net names make the hub's label zone block inline\nplacement, so satellites must go to the fan-out column."
 		(exclude_from_sim no)
 		(at 184 110 0)
 		(size 80 30)

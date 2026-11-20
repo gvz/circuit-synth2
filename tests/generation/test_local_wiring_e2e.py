@@ -94,7 +94,7 @@ def test_adjacent_pins_wire_what_fits(tmp_path):
     assert proj.root_sch.read_text().count("(wire") >= 1
 
 
-def test_wide_header_is_wired_not_labelled(tmp_path):
+def test_wide_header_wires_the_fanned_nets(tmp_path):
     """Long net names block inline placement; the fan column must wire them.
 
     The 60 mm wire cap leaves part of the header labelled, so the check is a
@@ -102,12 +102,13 @@ def test_wide_header_is_wired_not_labelled(tmp_path):
     """
     proj = generate(FIXTURES["wide_header"], tmp_path / "wire", draw_wires=True)
     text = proj.root_sch.read_text()
-    label_text = generate(FIXTURES["wide_header"], tmp_path / "label").root_sch
-    assert label_text.read_text().count("(wire") == 0
+    label_sch = generate(FIXTURES["wide_header"], tmp_path / "label").root_sch
+    assert label_sch.read_text().count("(wire") == 0
     nets = [f"VDD_IO_C_{n}" for n in range(1, 13)]
     wired = [n for n in nets if not re.search(LABEL.format(n), text)]
-    print(f"wires={text.count('(wire')} wired={len(wired)} labelled={12 - len(wired)}")
-    assert len(wired) >= 5
+    assert (
+        len(wired) >= 5
+    ), f"wires={text.count('(wire')} wired={len(wired)} labelled={12 - len(wired)}"
     assert text.count("(wire") >= len(wired)
 
 

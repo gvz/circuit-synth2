@@ -91,7 +91,7 @@ def adjacent_pins():
 def wide_header():
     """Twelve-pin header driving twelve resistors over long-named nets.
 
-    The 10-character net names make the hub's label zone block inline
+    The 10 to 11 character net names make the hub's label zone block inline
     placement, so satellites must go to the fan-out column.
     """
     j1 = Component(

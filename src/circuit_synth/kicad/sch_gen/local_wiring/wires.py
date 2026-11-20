@@ -19,7 +19,6 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 from .groups import Group, NetInfo, PinRef, pin_sort_key
 from .layout import GroupLayout
 from .router import (
-    _EPS,
     LabelAnchor,
 )
 from .router import Router as _Router
@@ -231,11 +230,10 @@ def route_group(
             continue
         if router.pin_net[own] != sat.net or router.pin_net[anchor] != sat.net:
             continue
+        if own in router.wired and anchor in router.wired:
+            continue  # a straight fan path was already drawn in step 1
         a, b = router.pin_point[anchor], router.pin_point[own]
-        if len(path) < 2 or not (
-            max(abs(path[0][0] - a[0]), abs(path[0][1] - a[1])) < _EPS
-            and max(abs(path[-1][0] - b[0]), abs(path[-1][1] - b[1])) < _EPS
-        ):
+        if len(path) < 2 or not (_same(path[0], a) and _same(path[-1], b)):
             logger.debug("Fan path of %s does not match its pins; ignored", sat.ref)
             continue
         if router.try_path(list(path), sat.net):

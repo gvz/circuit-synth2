@@ -207,6 +207,24 @@ def wide_header(n: int = 12, net_prefix: str = "vdd_io_c_1v8_"):
     return _header_with_resistors(f"Connector_Generic:Conn_01x{n:02d}", n, net_prefix)
 
 
+def wide_header_with_third_pin():
+    """Wide header whose first net also lands on a second hub pin.
+
+    ``R1`` pin 1 shares ``vdd_io_c_1v8_1`` with ``J1`` pins 1 and 6, so the
+    net has three pins and one of them belongs to a fanned satellite.
+    """
+    nets = []
+    for i in range(1, 5):
+        pins = [("J1", str(i)), (f"R{i}", "1")]
+        if i == 1:
+            pins.append(("J1", "6"))
+        nets.append(N(f"vdd_io_c_1v8_{i}", *pins))
+        nets.append(N(f"OUT_{i}", (f"R{i}", "2")))
+    symbols = {"J1": "Connector_Generic:Conn_01x06"}
+    symbols.update({f"R{i}": R for i in range(1, 5)})
+    return build(symbols, nets)
+
+
 def two_sided_header():
     """Two-row header (pins on both sides) with 12 series resistors."""
     return _header_with_resistors(

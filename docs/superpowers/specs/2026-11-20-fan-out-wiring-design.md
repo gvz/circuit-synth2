@@ -199,9 +199,13 @@ of 25 is met, by one.
 Limiting factor for the 9 unwired: the 60 mm length cap (`FAN_MAX_LENGTH`).
 Each demotion is preceded by a "Fan-out dropped over-length candidate" line
 and followed by "Fan-out has no slot for <ref>"; 9 drops, 9 demotions, no
-other cause. No candidate failed on collision or router rejection (the two
-"Fan path ... rejected by the router" lines belong to C17 and C21 on other
-hubs). The lane budget was not the binding limit: a side never needed more
+other cause. No candidate failed on collision or router rejection. An
+earlier count of "Fan path ... rejected by the router" lines (16 on the
+board, two attributed to C17 and C21) was an artifact, not real rejections:
+every straight fan path was drawn in step 1 and then retried identically in
+step 1b, where the router refused the self-overlap. Step 1b now skips fan
+paths whose pins are already wired, so those lines no longer appear. The 9
+unwired straps were dropped by the length cap, as measured above. The lane budget was not the binding limit: a side never needed more
 than the 10 jogged wires present on the sheet (10 three-segment paths,
 about 2.54 mm each), so the gutter stays under roughly 25 mm per side.
 Other hubs: U10 4 of 4, U9 4 of 4, U13 4 of 4, U12 8 of 16; the single
@@ -209,9 +213,21 @@ satellites on U1-U8 and U14 stay on labels (their slot collides).
 
 Wire lengths on `lan9645_switch`: 50 segments in 25 connected wire groups;
 longest single segment 53.34 mm; longest groups 66.04 mm (2 segments),
-55.88 mm (3 segments, three of them). The 185.42 mm, 5-segment group is
-wires of different nets that touch at an endpoint, not one fan path. The
+55.88 mm (3 segments, three of them). The 185.42 mm group is a single net,
+`lan9645_core_1v15`, not a short between nets. It has 6 wires: C27's
+straight fan wire (104.14, 40.64) to (63.5, 40.64); two step-2 joins from
+hub pins at y=71.12 and y=104.14 to (63.5, 40.64), meeting at a junction at
+(63.5, 71.12); and a 2.54 mm label stub at (83.82, 40.64) ending in the
+hierarchical label `lan9645_core_1v15`. Without the stub the total is
+185.42 mm over 5 segments. No wire of another connected group touches or
+crosses it, consistent with the netlist oracle's zero differences. The
 66.04 mm group is not a fan path (those are capped at 60 mm).
+
+Known limitation: step-2 island joins onto a fanned net are not length
+capped (about 71-74 mm per join on lan9645). The 60 mm `FAN_MAX_LENGTH`
+limits only the fan path itself. Phase 2 or the lane-sharing follow-up
+should either cap `_join` path length or label the extra hub pins of fanned
+nets instead of joining them with long wires.
 
 Verification with `kicad-cli`:
 
