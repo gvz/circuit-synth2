@@ -239,7 +239,7 @@ in `wires.py`), same board and settings as above, fresh output directories.
 | Wires: power / jtag_uart_bridge / lan9645_switch / others | 117 / 40 / 50 / 0 | 117 / 40 / 53 / 0 |
 | Labels on lan9645_switch (wire mode) | 181 | 181 |
 | U11 candidates placed | 19 of 28 | 21 of 28 |
-| Strap resistors wired (of 25) | 16 | 18 |
+| Strap resistors wired (of 25): any wire / both pins | 16 / 15 | 18 / 15 |
 | Capacitors C25-C27 wired | 3 of 3 | 3 of 3 |
 | Longest step-2 join | 71-74 mm | 48.26 mm |
 | Longest fan path | under 60 mm | 58.42 mm |
@@ -247,16 +247,18 @@ in `wires.py`), same board and settings as above, fresh output directories.
 | Oracle differences (135 groups) | 0 | 0 |
 | ERC errors, wire vs label mode | 783 vs 810 | 783 vs 810 |
 
-The criterion (no worse than 16 of 25 and no step-2 join over 60 mm) is met:
-18 of 25, and no accepted join over 48.26 mm.
+The criterion is met on the loose count (18 of 25, at least one pin wired).
+Fully wired straps are unchanged at 15: R29 is newly fully wired, while R47,
+fully wired before, now has its `N$37` pin on a label because that join is
+60.96 mm, over the cap. Without the cap the strict count would be 16. No
+accepted step-2 join is over 48.26 mm.
 
 Still unwired (7 straps: R32, R33, R38, R39, R40, R41, R42): all limited by the
 60 mm `FAN_MAX_LENGTH` fan cap. Each of the 7 drops ("Fan-out dropped
 over-length candidate") is followed by "Fan-out has no slot for <ref>"; none
 failed on collision or router rejection. R23 and R29 are now wired, which
-accounts for the gain. R23, R28 and R47 are counted as wired because a wire
-touches the symbol, but their `N$` net pin stays on a label (the join to the
-hub pin exceeds the join cap); the wired pin is the other one.
+accounts for the loose-count gain. R23 only gains its rail-side wire; its
+`N$11` pin stays on a label, and R23 and R28 stay split even without the cap.
 
 Lanes (probe wrapping `allocate_fan`): U11 left side 12 candidates, 9 placed, 4
 jogged in 4 lanes (x -50.8 to -43.18, 2.54 mm pitch); right side 16
@@ -264,13 +266,16 @@ candidates, 12 placed, 8 jogged in 4 lanes (x 43.18 to 50.8). Sharing lets 8
 jogs on the right use 4 lanes instead of 8. Other hubs use 3 to 4 lanes per
 side.
 
-Join cap: 229 "Join ... skipped: ... exceeds 60.00 mm" debug lines (each logged
-twice), 111 distinct nets/pins, all the extra hub or remote pins of fanned
-nets. Those pins fall back to labels: 13 U11 pins of `lan9645_core_1v15`,
-8 of `lan9645_vdd_ah_3v3`, R24/R26/R27 pin 2 of `vdd_io_c_1v8`, R23 pin 1
-(`N$11`), R28 pin 1 (`N$16`), R47 pin 1 (`N$37`) and C26 pin 2 (gnd). The 71-74
-mm joins of the known limitation above are now labels instead of wires; the
-oracle still shows zero differences.
+Join cap: the debug log has 229 skip lines (111 distinct net/pin/length
+combinations, 59 distinct pins, including U12 pins on `jtag_uart_bridge`).
+Comparing with the cap disabled, the cap changes only `lan9645_switch`: 6 wire
+segments (about 206 mm) become labels. These are 4 `lan9645_core_1v15` U11
+pins and R47 pin 1 (`N$37`, 60.96 mm). The other skipped pins were already
+labels because the router blocks their joins. Every other sheet has identical
+wire and label counts with or without the cap. Judged acceptable: the nets
+stay electrically complete (a wired island with unwired pins still gets a
+label), and about 206 mm of long joins go away, as the design's anti-goal asks;
+the cost is one strap (R47).
 
 Verification with `kicad-cli`:
 
