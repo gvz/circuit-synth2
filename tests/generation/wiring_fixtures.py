@@ -226,33 +226,6 @@ def no_hub_horizontal():
     d2[2] += gnd
 
 
-@circuit(name="no_hub_reversed")
-def no_hub_reversed():
-    """no_hub_horizontal with VIN renamed to A, which reverses the row order.
-
-    The deliberate inverse of ``no_hub_horizontal``: ``A`` is one character
-    where ``VIN`` is three, so D1's cell is narrower than D2's, text flow's
-    descending-area sort puts D2 first and D1 lands to the *right* of D2.
-    MID's two pins -- D2 pin 1 (facing left) and D1 pin 2 (facing right) --
-    then both point *away* from the gap between the items instead of into
-    it, so the only trunk between their escape points is the straight run
-    back across both keepouts. That run measured 66.04 mm and was rejected
-    for crossing both symbol bodies, which is why the net fell back to
-    labels before three-segment paths existed.
-
-    Nothing about this circuit is unusual: it is ``no_hub_horizontal`` with
-    one net renamed, which is exactly how little it takes to flip the
-    placement order and so which way a link's pins face.
-    """
-    a, mid, gnd = Net("A"), Net("MID"), Net("GND")
-    d1 = Component(symbol="Device:D", ref="D1", footprint="Diode_SMD:D_0603_1608Metric")
-    d2 = Component(symbol="Device:D", ref="D2", footprint="Diode_SMD:D_0603_1608Metric")
-    d1[1] += a
-    d1[2] += mid
-    d2[1] += mid
-    d2[2] += gnd
-
-
 def _two_regulators(mid_name: str) -> Tuple[Net, Net]:
     """Build two regulator groups joined by a two-pin signal net.
 
@@ -395,7 +368,6 @@ FIXTURES: Dict[str, Callable[[], object]] = {
         "two_sheet_shared": two_sheet_shared,
         "no_hub": no_hub,
         "no_hub_horizontal": no_hub_horizontal,
-        "no_hub_reversed": no_hub_reversed,
         "wired_net_two_groups": wired_net_two_groups,
         "hub_to_hub": hub_to_hub,
         "link_past_power": link_past_power,

@@ -13,10 +13,9 @@ why link detection is a separate module and does not touch `groups.py`.
 Detection (`find_links`) is pure set logic over nets, placement items and
 pin counts; it draws no geometry. Routing (`route_links`) then wires each
 candidate as a straight *escape* stub out of each pin plus a *trunk*
-between the two escape points: a straight run or a single bend where one
-fits, and otherwise a three-segment path around an item in the way. That
-needs no autorouter because `place_with_text_flow` leaves 15 mm between
-item cells: the space between items is empty but for other links. Every
+between the two escape points with at most one bend. That needs no
+autorouter because `place_with_text_flow` leaves 15 mm between item
+cells: the space between items is empty but for other links. Every
 candidate segment is collision-checked, a wire may only enter the keepout
 of the item its own pin sits in (the space the suppressed label would have
 taken), and anything not provably clear falls back to a net label.
@@ -47,7 +46,6 @@ from .router import (
     path_length,
     paths,
     place_label,
-    z_paths,
 )
 
 logger = logging.getLogger(__name__)
@@ -266,138 +264,50 @@ def escape(
     return point, (snap(point[0] + dx * length), snap(point[1] + dy * length))
 
 
-def _outside(edge: float, direction: int) -> float:
-    """Return the first grid coordinate clear of a keepout edge.
-
-    "Clear" is at least ``CLEARANCE + GRID`` beyond the edge: ``CLEARANCE``
-    is the margin every wire keeps from an item, and the extra grid step
-    makes sure the coordinate is strictly outside once it is rounded onto
-    the grid.
-
-    Args:
-        edge: The keepout edge coordinate.
-        direction: ``-1`` for a minimum edge (top or left), ``+1`` for a
-            maximum edge (bottom or right).
-
-    Returns:
-        The grid coordinate ``direction`` of the edge.
-    """
-    steps = round((edge + direction * (CLEARANCE + GRID)) / GRID, 6)
-    whole = math.ceil(steps) if direction > 0 else math.floor(steps)
-    return round(whole * GRID, 4)
-
-
-def _crossbars(keepouts: Tuple[Rect, Rect], esc_a: Point, esc_b: Point) -> List[float]:
-    """Return the coordinates a link's three-segment trunk may turn on.
-
-    The set is deliberately small and enumerable rather than a search: four
-    coordinates just clear of each of the two owning items' keepout edges,
-    which is where a path that goes *around* an item has to turn, plus the
-    midpoint of the two escape points on each axis, which is the turn that
-    splits the corridor evenly when nothing is in the way.
-
-    Args:
-        keepouts: The keepouts of the two items owning the link's pins.
-        esc_a: First escape point.
-        esc_b: Second escape point.
-
-    Returns:
-        The candidate coordinates, sorted and without duplicates.
-    """
-    values = {snap((esc_a[0] + esc_b[0]) / 2), snap((esc_a[1] + esc_b[1]) / 2)}
-    for keepout in keepouts:
-        values.add(_outside(keepout.y1, -1))
-        values.add(_outside(keepout.y2, 1))
-        values.add(_outside(keepout.x1, -1))
-        values.add(_outside(keepout.x2, 1))
-    return sorted(values)
-
-
-def _try_trunk(
-    router: Router,
-    link: Link,
-    ends: Tuple[Tuple[Point, Point], Tuple[Point, Point]],
-    keys: Tuple[str, str],
-    trunk: List[Point],
-) -> bool:
-    """Add one candidate trunk and its two escape legs, all or nothing.
-
-    The candidate is tried as a whole polyline: pin, escape point, the
-    trunk's bends, escape point, pin. Only the first leg may enter the first
-    pin's item and only the last leg the second pin's; a trunk leg gets no
-    exemption at all, however many bends it has. Legs are added one at a
-    time so that each may join the previous one at their shared point, and a
-    candidate that fails part way through is rolled back to where it
-    started.
-
-    Args:
-        router: Router to add the wires to.
-        link: The link being routed.
-        ends: ``escape`` results for ``link.a`` and ``link.b``.
-        keys: Item keys of ``link.a`` and ``link.b``, in that order.
-        trunk: Polyline between the two escape points, ends included.
-
-    Returns:
-        True if the candidate was added in full.
-    """
-    (pin_a, _), (pin_b, _) = ends
-    full = [pin_a, *trunk, pin_b]
-    length = path_length(full)
-    if length > MAX_LINK_LENGTH + _EPS:
-        logger.debug(
-            "Link %s path of %.2f mm is over MAX_LINK_LENGTH", link.net, length
-        )
-        return False
-    exempt: List[Tuple[str, ...]] = [(keys[0],)]
-    exempt += [()] * (len(full) - 3)  # the trunk legs
-    exempt += [(keys[1],)]
-    mark = len(router.segments)
-    if all(
-        router.try_path([p, q], link.net, allowed)
-        for (p, q), allowed in zip(zip(full, full[1:]), exempt)
-    ):
-        logger.debug("Link %s routed in %.2f mm", link.net, length)
-        return True
-    del router.segments[mark:]  # a partly added candidate leaves nothing
-    return False
-
-
 def _try_link(
     router: Router,
     link: Link,
     ends: Tuple[Tuple[Point, Point], Tuple[Point, Point]],
     keys: Tuple[str, str],
-    keepouts: Tuple[Rect, Rect],
 ) -> bool:
     """Add one link's wires, all or nothing.
 
-    One-bend trunks are tried first, so a straight run or a single bend
-    always wins when it is clear. Only when every one of those is rejected
-    are three-segment trunks tried, which can leave the corridor between
-    the two escape points and come back to it -- the shape needed when text
-    flow has put both pins facing away from the gap between their items, so
-    that every one-bend trunk has to re-cross a keepout it is not exempt
-    from.
+    Each candidate trunk is tried as a whole polyline: pin, escape point,
+    at most one bend, escape point, pin. Only the first leg may enter the
+    first pin's item and only the last leg the second pin's; a trunk leg
+    gets no exemption at all. Legs are added one at a time so that each may
+    join the previous one at their shared point, and a candidate that fails
+    part way through is rolled back to where it started.
 
     Args:
         router: Router to add the wires to.
         link: The link being routed.
         ends: ``escape`` results for ``link.a`` and ``link.b``.
         keys: Item keys of ``link.a`` and ``link.b``, in that order.
-        keepouts: Keepouts of those two items, in the same order.
 
     Returns:
         True if one candidate was added in full.
     """
-    esc_a, esc_b = ends[0][1], ends[1][1]
+    (pin_a, esc_a), (pin_b, esc_b) = ends
     for trunk in paths(esc_a, esc_b):
-        if _try_trunk(router, link, ends, keys, trunk):
+        full = [pin_a, esc_a, *trunk[1:-1], esc_b, pin_b]
+        length = path_length(full)
+        if length > MAX_LINK_LENGTH + _EPS:
+            logger.debug(
+                "Link %s path of %.2f mm is over MAX_LINK_LENGTH", link.net, length
+            )
+            continue
+        exempt: List[Tuple[str, ...]] = [(keys[0],)]
+        exempt += [()] * (len(full) - 3)  # the trunk legs
+        exempt += [(keys[1],)]
+        mark = len(router.segments)
+        if all(
+            router.try_path([p, q], link.net, allowed)
+            for (p, q), allowed in zip(zip(full, full[1:]), exempt)
+        ):
+            logger.debug("Link %s routed in %.2f mm", link.net, length)
             return True
-    crossbars = _crossbars(keepouts, esc_a, esc_b)
-    logger.debug("Link %s: no one-bend trunk fits; trying %s", link.net, crossbars)
-    for trunk in z_paths(esc_a, esc_b, crossbars):
-        if _try_trunk(router, link, ends, keys, trunk):
-            return True
+        del router.segments[mark:]  # a partly added candidate leaves nothing
     return False
 
 
@@ -429,11 +339,9 @@ def route_links(
     """Route sheet-scope links across the open sheet, in the order given.
 
     Each link is wired as a straight escape stub out of each of its two pins
-    plus a trunk between the two escape points: a straight run or a single
-    bend where one is clear, and otherwise a three-segment path that goes
-    around an item sitting across the corridor. A link that cannot be wired
-    in full changes nothing, so its pins fall back to labels as in label
-    mode. The router may arrive pre-seeded with the group
+    plus a trunk between the two escape points with at most one bend. A link
+    that cannot be wired in full changes nothing, so its pins fall back to
+    labels as in label mode. The router may arrive pre-seeded with the group
     wires: only segments this call adds are returned, and a failed link
     leaves the segments it arrived with untouched.
 
@@ -469,8 +377,7 @@ def route_links(
                 "Link %s: a pin cannot leave its item; left to labels", link.net
             )
             continue
-        keepouts = (items[key_a].keepout, items[key_b].keepout)
-        if not _try_link(router, link, (end_a, end_b), (key_a, key_b), keepouts):
+        if not _try_link(router, link, (end_a, end_b), (key_a, key_b)):
             logger.warning("Link %s: no clear path; left to labels", link.net)
             continue
         router.wired.update((link.a, link.b))

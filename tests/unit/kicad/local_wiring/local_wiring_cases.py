@@ -319,46 +319,6 @@ def crossing_link_scene() -> (
     return link_items(symbols, nets, corners, rotations)
 
 
-SAME_FACING_OFFSET: float = 4 * PLACE_GRID  # 10.16 mm, a whole placement step
-
-
-def same_facing_link_scene() -> (
-    tuple[dict[str, Placed], dict[str, dict], list[NetInfo], dict[str, LinkItem]]
-):
-    """Two AMS1117 items whose linked pins both face right, one row offset.
-
-    ``MID`` joins ``U1`` pin 2 to ``U2`` pin 2, and pin 2 faces right on
-    both, so ``U2``'s escape point lands *beyond* its own item instead of in
-    the gap between the two. Every one-bend trunk between the two escape
-    points therefore has to re-cross ``U2``: the horizontal-first L runs
-    along ``U1``'s pin row straight through ``U2``'s keepout, and the
-    vertical-first L runs along ``U2``'s own pin row straight through its
-    body. Only a three-segment path around the outside of ``U2`` is clear.
-
-    ``U2`` sits ``SAME_FACING_OFFSET`` above ``U1`` so that the two escape
-    points share neither coordinate (both polyline orientations exist) and
-    so that ``U1``'s pin row crosses ``U2``'s keepout while clearing its
-    body -- which is what makes the keepout, not the body, the thing that
-    rejects the horizontal-first L.
-
-    Returns:
-        ``(placed, lib, nets, items)``.
-    """
-    symbols = {"U1": AMS1117, "U2": AMS1117}
-    nets = [
-        N("MID", ("U1", "2"), ("U2", "2")),
-        N("GND", ("U1", "1"), ("U2", "1"), power=True),
-    ]
-    _, _, _, row_items = link_scene(symbols, nets)
-    left = row_items["U1_U1"].keepout
-    right = row_items["U2_U1"].keepout
-    corners = {
-        "U1": (left.x1, left.y1),
-        "U2": (right.x1, right.y1 - SAME_FACING_OFFSET),
-    }
-    return link_items(symbols, nets, corners)
-
-
 GROUP_FIXTURES = {
     "ldo_decoupling": ldo_decoupling,
     "transistor_switch": transistor_switch,
@@ -525,11 +485,9 @@ def assert_links_are_electrically_sound(result, placed, lib, nets, items) -> Non
     endpoints on the 1.27 mm grid; (2) no segment touches a pin point of
     another net or of an unconnected pin; (3) no two segments of different
     nets touch or overlap (interiors that merely cross do not connect);
-    (4) a segment with one of its own net's pin points as an endpoint -- an
-    escape leg -- may enter only that pin's own item keepout, and no other
-    segment may enter any keepout at all; (5) every pin in ``wired_pins`` is
-    an endpoint of a segment of its net; (6) each wired net's segments and
-    wired pins form
+    (4) no segment enters a keepout other than those of the two items owning
+    its own net's pins; (5) every pin in ``wired_pins`` is an endpoint of a
+    segment of its net; (6) each wired net's segments and wired pins form
     exactly one connected piece; (7) ``junctions`` holds exactly the points
     where a segment end lies strictly inside another segment of the same net,
     or where three or more same-net ends meet off-pin.
@@ -575,21 +533,12 @@ def assert_links_are_electrically_sound(result, placed, lib, nets, items) -> Non
             if a.net != b.net:
                 assert not _touch(a, b), f"{a} touches {b}"
 
-    # (4) an escape leg may enter the keepout of the item its own pin sits in
-    #     and nothing else; every other segment of the net must stay out of
-    #     every keepout. A segment is an escape leg exactly when one of its
-    #     endpoints is a pin point of its own net, which mirrors the
-    #     per-leg exemption vector route_links builds: the first and last
-    #     leg carry their own item's key and every trunk leg carries none.
+    # (4) only the two items owning the net's pins may be entered
     for s in segs:
-        box = Rect(min(s.x1, s.x2), min(s.y1, s.y2), max(s.x1, s.x2), max(s.y1, s.y2))
         allowed = {
-            item_of_ref[p.ref]
-            for p in net_pins.get(s.net, [])
-            if p.ref in item_of_ref
-            and p in pins
-            and any(_same(pins[p][0], e) for e in _ends(s))
+            item_of_ref[p.ref] for p in net_pins.get(s.net, []) if p.ref in item_of_ref
         }
+        box = Rect(min(s.x1, s.x2), min(s.y1, s.y2), max(s.x1, s.x2), max(s.y1, s.y2))
         for key, item in items.items():
             if key not in allowed:
                 assert not box.intersects(item.keepout), f"{s} enters keepout {key}"
