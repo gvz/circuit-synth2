@@ -229,6 +229,49 @@ limits only the fan path itself. Phase 2 or the lane-sharing follow-up
 should either cap `_join` path length or label the extra hub pins of fanned
 nets instead of joining them with long wires.
 
+### After lane sharing and the join cap (2026-11-20)
+
+Measured at HEAD 82c3cb0 (lane sharing in `fanout.py`, 60 mm `MAX_JOIN_LENGTH`
+in `wires.py`), same board and settings as above, fresh output directories.
+
+| Quantity | Before | After |
+| --- | --- | --- |
+| Wires: power / jtag_uart_bridge / lan9645_switch / others | 117 / 40 / 50 / 0 | 117 / 40 / 53 / 0 |
+| Labels on lan9645_switch (wire mode) | 181 | 181 |
+| U11 candidates placed | 19 of 28 | 21 of 28 |
+| Strap resistors wired (of 25) | 16 | 18 |
+| Capacitors C25-C27 wired | 3 of 3 | 3 of 3 |
+| Longest step-2 join | 71-74 mm | 48.26 mm |
+| Longest fan path | under 60 mm | 58.42 mm |
+| Longest single wire segment on lan9645_switch | 53.34 mm | 40.64 mm |
+| Oracle differences (135 groups) | 0 | 0 |
+| ERC errors, wire vs label mode | 783 vs 810 | 783 vs 810 |
+
+The criterion (no worse than 16 of 25 and no step-2 join over 60 mm) is met:
+18 of 25, and no accepted join over 48.26 mm.
+
+Still unwired (7 straps: R32, R33, R38, R39, R40, R41, R42): all limited by the
+60 mm `FAN_MAX_LENGTH` fan cap. Each of the 7 drops ("Fan-out dropped
+over-length candidate") is followed by "Fan-out has no slot for <ref>"; none
+failed on collision or router rejection. R23 and R29 are now wired, which
+accounts for the gain. R23, R28 and R47 are counted as wired because a wire
+touches the symbol, but their `N$` net pin stays on a label (the join to the
+hub pin exceeds the join cap); the wired pin is the other one.
+
+Lanes (probe wrapping `allocate_fan`): U11 left side 12 candidates, 9 placed, 4
+jogged in 4 lanes (x -50.8 to -43.18, 2.54 mm pitch); right side 16
+candidates, 12 placed, 8 jogged in 4 lanes (x 43.18 to 50.8). Sharing lets 8
+jogs on the right use 4 lanes instead of 8. Other hubs use 3 to 4 lanes per
+side.
+
+Join cap: 229 "Join ... skipped: ... exceeds 60.00 mm" debug lines (each logged
+twice), 111 distinct nets/pins, all the extra hub or remote pins of fanned
+nets. Those pins fall back to labels: 13 U11 pins of `lan9645_core_1v15`,
+8 of `lan9645_vdd_ah_3v3`, R24/R26/R27 pin 2 of `vdd_io_c_1v8`, R23 pin 1
+(`N$11`), R28 pin 1 (`N$16`), R47 pin 1 (`N$37`) and C26 pin 2 (gnd). The 71-74
+mm joins of the known limitation above are now labels instead of wires; the
+oracle still shows zero differences.
+
 Verification with `kicad-cli`:
 
 - Netlist oracle (`kicad_pin_partition` against `python_pin_partition` on
