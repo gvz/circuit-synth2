@@ -936,28 +936,37 @@ git commit -m "feat: Allow two-pin components as link endpoints"
 
 ## Task 7: Z-paths for parallel escape directions
 
-> **Promoted from droppable to load-bearing, 2026-11-19.** Three independent
-> fixtures hit the same wall during Tasks 5 and 6: `TextFlowPlacer` sorts
-> placement items by descending cell area and ignores connectivity entirely, so
-> which side of the gap each item lands on is decided by bbox area — which is in
-> turn driven by **net-name length**, since a cell's width grows with the longest
-> net name attached to it. When the ordering puts both of a link's pins facing
-> *away* from the gap, the only L-shaped candidate has to re-cross both keepouts
-> and the link falls back to labels. Measured instances: `hub_to_hub` and
-> `link_past_power` at 121.92 mm (Task 5, worked around by swapping which
-> regulator is `U1`), and `no_hub_horizontal` at 66.04 mm (Task 6, worked around
-> by making all three net names the same length).
+> **Built, measured and reverted under ruling R21, 2026-11-20.** This task was
+> implemented in full (commits `011ec36` and `610647d`) and the mechanism works
+> correctly: `router.z_paths` enumerates the three-segment polylines it was
+> designed to enumerate. But measured on `no_hub_reversed` — the fixture built
+> specifically to exercise the away-facing case — the link pass's own debug log
+> showed 8 crossbar candidates with trunk lengths of 73.66, 96.52, **101.60**,
+> 104.14, 114.30, 127.00 and 170.18 mm (plus the 66.04 mm straight run that
+> started this task). The shortest *geometrically clear* one is 101.60 mm:
+> 66.04 is blocked by a symbol body, 73.66 by a keepout, 96.52 by the sheet
+> edge. Routing around both of the link's keepouts costs at least ~96 mm by
+> construction, so no crossbar rule and no cap below ~100 mm makes this
+> fixture's away-facing case reachable under `MAX_LINK_LENGTH` (60.0 mm).
 >
-> Raising `MAX_LINK_LENGTH` cannot fix any of them — the trunk carries no keepout
-> exemption, so a longer path is rejected for entering a keepout rather than for
-> length. A Z-path routes *around* an item, outside its keepout, which is exactly
-> this case. So this task is the real mitigation for the limitation, not an
-> optional extra: without it the feature fires or does not fire for reasons a
-> user cannot predict or control.
+> The design spec's anti-goal list
+> (`docs/superpowers/specs/2026-11-18-sheet-link-wiring-design.md`) rules this
+> out on purpose: past a length cap a label is better, and the router must
+> prefer the label. Connecting two diodes 33 mm apart with a 101.60 mm wire
+> routed around both components — over a third of A4's usable width — is
+> exactly the snaking wire the spec forbids. So the away-facing case is
+> **correctly unroutable**, and at the shipped constants `z_paths` never fires
+> in any measured scene: it is a routing path no test exercises in production,
+> reachable only by raising a constant the spec says not to raise.
 >
-> Two carried items are folded in below: a test that the away-facing case now
-> routes (Step 1b), and the trunk-exemption test that only this task's geometry
-> can express (Step 1c).
+> The limitation this task was meant to mitigate is in placement, not routing:
+> `TextFlowPlacer` sorts placement items by descending cell area and ignores
+> connectivity entirely, so which side of the gap each item lands on is decided
+> by net-name length rather than by which pins need to reach each other.
+> Connectivity-aware placement is an explicit non-goal of this project, so the
+> fix does not belong here. The steps below are kept as the record of what was
+> built and why it was reverted; none of them are shipped. The work remains
+> recoverable in history at `011ec36` and `610647d`.
 
 **Files:**
 - Modify: `src/circuit_synth/kicad/sch_gen/local_wiring/router.py`
@@ -968,7 +977,7 @@ git commit -m "feat: Allow two-pin components as link endpoints"
 **Interfaces:**
 - Produces: `router.z_paths(p: Point, q: Point, crossbars: Iterable[float]) -> List[List[Point]]` — for each `c`, the vertical-horizontal-vertical polyline `[p, (p[0], c), (q[0], c), q]` and the horizontal-vertical-horizontal polyline `[p, (c, p[1]), (c, q[1]), q]`. A polyline is dropped when `c` equals the corresponding coordinate of either endpoint (it would collapse to an L that `paths()` already enumerates) or when `p` and `q` share a coordinate (`paths()` returns the straight run). Ordered by total Manhattan length, then by the polyline's own points.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests** — not shipped (reverted under ruling R21; see outcome above)
 
 In `test_router.py`:
 
@@ -1004,7 +1013,7 @@ def test_link_between_same_facing_pins_routes_around():
     assert_links_are_electrically_sound(result, placed, lib, nets, items)
 ```
 
-- [ ] **Step 1b: Pin the away-facing case end to end**
+- [x] **Step 1b: Pin the away-facing case end to end** — not shipped (reverted under ruling R21; see outcome above)
 
 `test_link_between_same_facing_pins_routes_around` above covers it at the unit
 level. Add one generation-level test to `tests/generation/test_local_wiring_e2e.py`
@@ -1035,7 +1044,7 @@ If the away-facing case still cannot route after Z-paths, **do not delete or
 weaken this test** — report the measured path length and candidate rejections
 and the controller will rule.
 
-- [ ] **Step 1c: Pin the trunk-leg exemption rule, which only this task's geometry can express**
+- [x] **Step 1c: Pin the trunk-leg exemption rule, which only this task's geometry can express** — not shipped (reverted under ruling R21; see outcome above)
 
 An earlier review found that "trunk legs get no keepout exemption" is correctly
 implemented but that no scene could discriminate it: in every wired scene up to
@@ -1051,25 +1060,25 @@ intersect **no** keepout at all. Then confirm the discrimination by mutation:
 widen `_try_link`'s exempt vector so every leg gets both keys, run the link
 tests, and record which tests fail. At least one must. Revert the mutation.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail** — not shipped (reverted under ruling R21; see outcome above)
 
 Run: `uv run pytest tests/unit/kicad/local_wiring/test_router.py tests/unit/kicad/local_wiring/test_links.py -p no:env -v -k "z_paths or same_facing"`
 Expected: FAIL — `z_paths` undefined; the same-facing link falls back.
 Also run the new generation test and expect FAIL (the link still falls back):
 `uv run pytest tests/generation/test_local_wiring_e2e.py -p no:env -v -k faces_the_pins_apart`
 
-- [ ] **Step 3: Implement `z_paths` and use it in `route_links`**
+- [x] **Step 3: Implement `z_paths` and use it in `route_links`** — not shipped (reverted under ruling R21; see outcome above)
 
 In `route_links`, when every `paths()` candidate is rejected, try `z_paths(ea[1], eb[1], crossbars)` where `crossbars` is, for each of the two owning items' keepouts, the grid coordinate `CLEARANCE + GRID` outside its top, bottom, left and right edge, plus the midpoint of the two escape points on each axis — sorted and de-duplicated. Same `MAX_LINK_LENGTH` cap and same all-or-nothing rollback.
 
-- [ ] **Step 3b: Close the one carried documentation gap**
+- [x] **Step 3b: Close the one carried documentation gap** — shipped independently of the rest of this task (commit `style: Document router.nearest_on`); it does not depend on Z-paths and was kept when the rest of Task 7 was reverted under ruling R21.
 
 `router.py`'s `nearest_on` has no docstring, against the global "docstrings on
 every public function" constraint. It was deliberately left alone during the
 behaviour-preserving extraction in Task 1; this task already edits `router.py`,
 so add a one-line Google-style docstring now.
 
-- [ ] **Step 4: Run to verify they pass, then the whole suite**
+- [x] **Step 4: Run to verify they pass, then the whole suite** — not shipped (reverted under ruling R21; see outcome above)
 
 ```bash
 uv run pytest tests/unit/kicad/local_wiring -p no:env -v
@@ -1081,7 +1090,7 @@ git status --porcelain tests/generation/golden/
 Expected: all PASS; `black` and `isort` clean; the only golden change is the
 added `no_hub_reversed/` directory, with no existing golden modified.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit** — not shipped (reverted under ruling R21; see outcome above)
 
 ```bash
 git add src/circuit_synth/kicad/sch_gen/local_wiring/ tests/

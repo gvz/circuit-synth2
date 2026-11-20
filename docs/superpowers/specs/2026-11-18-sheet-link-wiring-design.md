@@ -258,9 +258,27 @@ other four touchpoints hold, with `wires.py` split rather than extended.
   nets across items). Needs a target point inside another item's reserved
   space and an approach corridor; the natural precondition is extending
   each group's island outward to an escape point of its own.
-- Z-paths (three segments) for links whose two escape directions are
+- ~~Z-paths (three segments) for links whose two escape directions are
   parallel, where an L is geometrically impossible. Cheap to add on top of
-  the trunk phase; last in the delivery order so it can be dropped.
+  the trunk phase; last in the delivery order so it can be dropped.~~ Built
+  and measured (commits `011ec36`, `610647d`), then reverted under ruling
+  R21. The mechanism itself is correct — `router.z_paths` enumerates the
+  three-segment polylines it was designed to enumerate — but on the fixture
+  built to exercise the away-facing case (`no_hub_reversed`), the shortest
+  geometrically clear candidate measured 101.60 mm against the 8-candidate
+  set {73.66, 96.52, 101.60, 104.14, 114.30, 127.00, 170.18} mm, all over
+  `MAX_LINK_LENGTH` (60.0 mm); the rest were blocked by a symbol body, a
+  keepout, or the sheet edge. Routing around both of a link's keepouts costs
+  at least ~96 mm by construction, so no crossbar rule and no cap below
+  ~100 mm makes this case reachable — and the "Anti-goals" list above (a
+  label beats a snaking wire past the cap) rules out raising the cap to
+  fit it. The real limitation is upstream, in placement: `TextFlowPlacer`
+  sorts items by descending cell area and ignores connectivity, which is why
+  a link's pins end up facing away from each other in the first place.
+  Connectivity-aware placement is the useful future work here — it is what
+  would stop away-facing cases from arising at all — and once it exists,
+  Z-paths become worth revisiting as the mitigation for whatever away-facing
+  cases remain. The implementation is recoverable from `011ec36`.
 - Collapsing the three rotation implementations in this codebase into one
   (`local_wiring/geometry.py::_rotate`,
   `schematic/geometry_utils.py`, `symbol_geometry.py`). The first two
