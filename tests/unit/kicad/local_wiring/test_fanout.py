@@ -1,10 +1,15 @@
 """Tests for the pure fan-out slot and lane allocation."""
 
-from typing import List, Optional, Tuple
+import random
+from typing import List, Optional, Sequence, Tuple
 
 import pytest
 
-from circuit_synth.kicad.sch_gen.local_wiring.fanout import FanSlot, allocate_fan
+from circuit_synth.kicad.sch_gen.local_wiring.fanout import (
+    FanSlot,
+    _lane_depths,
+    allocate_fan,
+)
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import GRID, snap
 
 Point = Tuple[float, float]
@@ -122,3 +127,73 @@ def test_every_outward_direction(outward):
     sign = outward[0] + outward[1]
     for s in slots:
         assert (_out(s.pin_point, outward) - edge) * sign > 0
+
+
+def test_lane_depths_disjoint_spans_share_depth_zero() -> None:
+    """Spans that do not overlap all sit on the innermost lane."""
+    assert _lane_depths([(0, 7.62), (20.32, 27.94)]) == [0, 0]
+
+
+def test_lane_depths_overlapping_spans_nest() -> None:
+    """Mutually overlapping spans nest, later candidates innermost."""
+    spans = [(0, 7.62), (2.54, 15.24), (5.08, 22.86)]
+    assert _lane_depths(spans) == [2, 1, 0]
+
+
+def test_lane_depths_mixed() -> None:
+    """Only overlapping later spans raise the depth."""
+    spans = [(0, 7.62), (2.54, 10.16), (30.48, 38.1)]
+    assert _lane_depths(spans) == [1, 0, 0]
+
+
+def test_lane_depths_touching_endpoints_overlap() -> None:
+    """Spans that touch at an endpoint count as overlapping."""
+    assert _lane_depths([(0, 7.62), (7.62, 15.24)]) == [1, 0]
+
+
+def _jog_lanes(slots: Sequence[Optional[FanSlot]], outward: Tuple[int, int]):
+    """Return the outward coordinates of the lanes used by jogged paths."""
+    return {round(_out(s.path[1], outward), 4) for s in slots if s and len(s.path) == 4}
+
+
+def test_disjoint_clusters_use_fewer_lanes_than_jogs() -> None:
+    """Two far-apart adjacent runs share lanes and pull the column inward."""
+    outward = (1, 0)
+    cluster = [2.54 * i for i in range(3)]
+    split = [101.6 + r for r in cluster] + [101.6 + 100.0 + r for r in cluster]
+    _, _, shared = _scenario(outward, split)
+    _, _, single = _scenario(outward, [101.6 + 2.54 * i for i in range(6)])
+    jogged = [s for s in shared if s and len(s.path) == 4]
+    assert len(jogged) == 4
+    assert len(_jog_lanes(shared, outward)) == 2
+    assert len(_jog_lanes(single, outward)) == 5
+    col_shared = max(s.pin_point[0] for s in jogged)
+    col_single = max(s.pin_point[0] for s in single if s and len(s.path) == 4)
+    assert col_shared < col_single
+
+
+def test_shared_lanes_never_touch() -> None:
+    """Random scenarios: no two paths touch, all points on grid, lanes shared."""
+    rng = random.Random(20261120)
+    shared_scenarios = 0
+    for _ in range(200):
+        outward = rng.choice(OUTWARDS)
+        n = rng.randint(2, 6)
+        units = set()
+        pos = rng.randint(0, 40)
+        while len(units) < n:
+            pos += rng.choice([2, 2, 2, 3, 4, 8, 20, 40])
+            units.add(pos)
+        rows = [50.8 + 1.27 * u for u in sorted(units)]
+        _, _, slots = _scenario(outward, rows, max_length=500.0)
+        kept = [s for s in slots if s is not None]
+        for i in range(len(kept)):
+            for j in range(i + 1, len(kept)):
+                assert not _paths_touch(kept[i].path, kept[j].path)
+        for s in kept:
+            for p in s.path:
+                assert _on_grid(p[0]) and _on_grid(p[1])
+        jogged = [s for s in kept if len(s.path) == 4]
+        if len(_jog_lanes(kept, outward)) < len(jogged):
+            shared_scenarios += 1
+    assert shared_scenarios > 0

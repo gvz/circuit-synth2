@@ -49,6 +49,27 @@ def _slot_rows(rows: Sequence[float], sizes: Sequence[float]) -> List[float]:
     return slots
 
 
+def _lane_depths(spans: Sequence[Tuple[float, float]]) -> List[int]:
+    """Assign each jogged candidate a lane depth (0 is nearest the hub).
+
+    ``spans[n]`` is the closed ``(row, slot)`` interval of the n-th jogged
+    candidate in sorted order. Candidates are processed from the last one
+    backwards; a candidate sits one lane outside every later candidate whose
+    span intersects its own (touching endpoints intersect), and on depth 0
+    when none does.
+    """
+    depths = [0] * len(spans)
+    for j in range(len(spans) - 1, -1, -1):
+        lo, hi = spans[j]
+        overlapping = [
+            depths[k]
+            for k in range(j + 1, len(spans))
+            if spans[k][0] <= hi + 1e-6 and lo <= spans[k][1] + 1e-6
+        ]
+        depths[j] = 1 + max(overlapping) if overlapping else 0
+    return depths
+
+
 def _build(
     order: Sequence[int],
     hub_points: Sequence[Point],
@@ -76,12 +97,11 @@ def _build(
     rows = [cross(hub_points[i]) for i in order]
     slots = _slot_rows(rows, [sizes[i] for i in order])
     jogged = [n for n, (r, s) in enumerate(zip(rows, slots)) if abs(s - r) > 1e-6]
-    count = len(jogged)
+    depths = _lane_depths([(rows[n], slots[n]) for n in jogged])
+    lanes = max(depths) + 1 if depths else 0
     base = edge + sign * CLEARANCE
-    column = base + sign * count * LANE_PITCH
-    lane_of = {
-        n: base + sign * (count - 1 - k) * LANE_PITCH for k, n in enumerate(jogged)
-    }
+    column = base + sign * lanes * LANE_PITCH
+    lane_of = {n: base + sign * d * LANE_PITCH for n, d in zip(jogged, depths)}
 
     result: dict = {}
     worst: Optional[Tuple[float, int]] = None
