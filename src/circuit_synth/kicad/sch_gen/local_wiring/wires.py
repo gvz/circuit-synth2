@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 from .groups import Group, NetInfo, PinRef, pin_sort_key
 from .layout import GroupLayout
 from .router import (
+    _EPS,
     LabelAnchor,
 )
 from .router import Router as _Router
@@ -218,6 +219,29 @@ def route_group(
         a, b = router.pin_point[anchor], router.pin_point[own]
         if len(_paths(a, b)) == 1 and router.try_path([a, b], sat.net):
             router.wired.update((own, anchor))
+
+    # 1b. fan paths: stub satellites that sit in a fan column
+    for sat in group.satellites:
+        path = layout.fan.get(sat.ref)
+        if path is None or sat.kind == "power" or sat.net not in signal:
+            continue
+        own = placed_pin(sat.ref, sat.own_pin)
+        anchor = placed_pin(sat.anchor.ref, sat.anchor.pin)
+        if own is None or anchor is None:
+            continue
+        if router.pin_net[own] != sat.net or router.pin_net[anchor] != sat.net:
+            continue
+        a, b = router.pin_point[anchor], router.pin_point[own]
+        if len(path) < 2 or not (
+            max(abs(path[0][0] - a[0]), abs(path[0][1] - a[1])) < _EPS
+            and max(abs(path[-1][0] - b[0]), abs(path[-1][1] - b[1])) < _EPS
+        ):
+            logger.debug("Fan path of %s does not match its pins; ignored", sat.ref)
+            continue
+        if router.try_path(list(path), sat.net):
+            router.wired.update((own, anchor))
+        else:
+            logger.debug("Fan path of %s rejected by the router", sat.ref)
 
     # 2. remaining pins and separate islands of each signal net are joined
     net_pins: Dict[str, List[PinRef]] = {}

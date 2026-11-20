@@ -12,6 +12,8 @@ from local_wiring_cases import (
     divider,
     ldo_decoupling,
     two_hub_pins_one_net,
+    two_sided_header,
+    wide_header,
 )
 
 from circuit_synth.kicad.kicad_symbol_cache import SymbolLibCache
@@ -310,3 +312,81 @@ def test_unjoinable_island_is_unwired_and_net_labelled():
     # R9: J1.8 and R2.1 fall back to labels, so the wired island needs one too
     assert [lab.net for lab in result.labels] == ["SIG"]
     assert_wiring_is_electrically_sound(result, walled, lib, nets)
+
+
+def _fan_pins(group, layout):
+    """Hub and own pins of the satellites that have a stored fan path."""
+    pins = set()
+    for sat in group.satellites:
+        if sat.ref in layout.fan:
+            pins.update((PinRef(sat.ref, sat.own_pin), sat.anchor))
+    return pins
+
+
+@pytest.mark.parametrize(
+    "builder", [wide_header, lambda: wide_header(n=4), two_sided_header]
+)
+def test_fan_satellites_are_wired_without_labels(builder):
+    group, lib, nets, layout = builder()
+    assert layout.fan
+    result = route_group(layout, group, lib, nets, NEVER)
+    assert _fan_pins(group, layout) <= result.wired_pins
+    fanned = {r for r in layout.fan}
+    assert not [
+        lab
+        for lab in result.labels
+        if lab.net in {s.net for s in group.satellites if s.ref in fanned}
+    ]
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_every_satellite_of_small_and_two_sided_headers_is_fanned():
+    for builder in (lambda: wide_header(n=4), two_sided_header):
+        group, lib, nets, layout = builder()
+        sats = {s.ref for s in group.satellites}
+        assert sats <= set(layout.fan)
+
+
+def test_wide_header_every_net_is_wired():
+    group, lib, nets, layout = wide_header(n=4)
+    result = route_group(layout, group, lib, nets, NEVER)
+    for i in range(1, 5):
+        assert {PinRef("J1", str(i)), PinRef(f"R{i}", "1")} <= result.wired_pins
+    assert result.labels == []
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_wide_header_with_net_label_keeps_one_label_per_net():
+    group, lib, nets, layout = wide_header(n=4)
+    result = route_group(layout, group, lib, nets, ALWAYS)
+    labelled = [lab.net for lab in result.labels]
+    assert len(labelled) == len(set(labelled))
+    assert {f"vdd_io_c_1v8_{i}" for i in range(1, 5)} <= set(labelled)
+    assert_wiring_is_electrically_sound(result, layout, lib, nets)
+
+
+def test_stale_fan_path_is_ignored():
+    group, lib, nets, layout = two_sided_header()
+    ref = "R1"
+    assert ref in layout.fan
+    old = layout.placed[ref]
+    moved = with_layout(
+        layout, placed={ref: Placed(ref, old.x + 12.7, old.y + 25.4, old.rotation)}
+    )
+    assert ref in moved.fan
+    result = route_group(moved, group, lib, nets, NEVER)
+    # step 2 may still join the moved pin; the stale path itself is not drawn
+    stale_end = moved.fan[ref][-1]
+    assert not any(
+        stale_end in endpoints(seg)
+        for seg in result.segments
+        if seg.net == "vdd_io_c_1v8_1"
+    )
+    assert_wiring_is_electrically_sound(result, moved, lib, nets)
+
+
+def test_two_sided_header_is_electrically_sound():
+    group, lib, nets, layout = two_sided_header()
+    for needs in (ALWAYS, NEVER):
+        result = route_group(layout, group, lib, nets, needs)
+        assert_wiring_is_electrically_sound(result, layout, lib, nets)
