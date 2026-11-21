@@ -19,11 +19,12 @@ Example:
 """
 
 import json
+import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.kicad_validator import get_kicad_paths, validate_kicad_installation
 from .validation import ValidationIssue
@@ -42,6 +43,8 @@ class ERCViolation:
         component: Component reference (e.g., 'U1'), if applicable
         pin: Pin number, if applicable
         net: Net name, if applicable
+        items: Descriptions of every item KiCad lists for the violation
+            (e.g. 'Symbol U1 Pin 3 [VI, Power input, Line]')
     """
 
     type: str
@@ -51,6 +54,7 @@ class ERCViolation:
     component: Optional[str] = None
     pin: Optional[str] = None
     net: Optional[str] = None
+    items: List[str] = field(default_factory=list)
 
     def to_validation_issue(self) -> ValidationIssue:
         """
@@ -113,6 +117,60 @@ class KiCADERCError(Exception):
     pass
 
 
+# KiCad 10 writes ERC item positions divided by 100 in every unit system.
+_POSITION_SCALE = 100.0
+_SYMBOL_PIN = re.compile(r"^Symbol (\S+) Pin (\S+) \[")
+
+
+def parse_erc_report(
+    data: Dict[str, Any],
+) -> Tuple[List[ERCViolation], int, int]:
+    """
+    Convert a kicad-cli ERC JSON report into violations and counts.
+
+    KiCad nests violations under ``sheets[].violations[]``. The symbol
+    reference and pin appear only in each item's description, so they are
+    parsed from the first item that names a symbol pin.
+
+    Args:
+        data: Parsed JSON written by ``kicad-cli sch erc --format json``
+
+    Returns:
+        (violations, error_count, warning_count)
+    """
+    violations: List[ERCViolation] = []
+    for sheet in data.get("sheets", []):
+        for v_data in sheet.get("violations", []):
+            items = v_data.get("items", [])
+            location = None
+            if items and "pos" in items[0]:
+                pos = items[0]["pos"]
+                location = (
+                    pos["x"] * _POSITION_SCALE,
+                    pos["y"] * _POSITION_SCALE,
+                )
+            component = pin = None
+            for item in items:
+                match = _SYMBOL_PIN.match(item.get("description", ""))
+                if match:
+                    component, pin = match.group(1), match.group(2)
+                    break
+            violations.append(
+                ERCViolation(
+                    type=v_data.get("type", "unknown"),
+                    severity=v_data.get("severity", "warning"),
+                    description=v_data.get("description", ""),
+                    location=location,
+                    component=component,
+                    pin=pin,
+                    items=[item.get("description", "") for item in items],
+                )
+            )
+    errors = sum(1 for v in violations if v.severity == "error")
+    warnings = sum(1 for v in violations if v.severity == "warning")
+    return violations, errors, warnings
+
+
 def run_erc(
     schematic_path: str,
     severity: str = "all",
@@ -161,7 +219,7 @@ def run_erc(
                 from ..core.kicad_validator import KiCadValidationError
 
                 raise KiCadValidationError("KiCAD CLI not found")
-            kicad_cli_path = kicad_paths.get("kicad-cli")
+            kicad_cli_path = kicad_paths.get("cli")
         except Exception as e:
             from ..core.kicad_validator import KiCadValidationError
 
@@ -204,31 +262,11 @@ def run_erc(
         with open(temp_json_path, "r") as f:
             erc_data = json.load(f)
 
-        # Convert to ERCViolation objects
-        violations = []
-        for v_data in erc_data.get("violations", []):
-            location = None
-            if "location" in v_data:
-                loc = v_data["location"]
-                if "x" in loc and "y" in loc:
-                    location = (loc["x"], loc["y"])
-
-            violation = ERCViolation(
-                type=v_data.get("type", "unknown"),
-                severity=v_data.get("severity", "warning"),
-                description=v_data.get("description", ""),
-                location=location,
-                component=v_data.get("reference"),
-                pin=v_data.get("pin"),
-                net=v_data.get("net"),
-            )
-            violations.append(violation)
-
-        # Create results object
+        violations, error_count, warning_count = parse_erc_report(erc_data)
         results = ERCResults(
             violations=violations,
-            error_count=erc_data.get("error_count", 0),
-            warning_count=erc_data.get("warning_count", 0),
+            error_count=error_count,
+            warning_count=warning_count,
             schematic_path=str(schematic_path),
         )
 

@@ -183,6 +183,14 @@ def _parse_subsymbol(sub_name: str, body: List[Any]) -> Dict[str, Any]:
     Example: (symbol "Ammeter_AC_0_1" (pin ...) (arc ...) (rectangle ...) ...)
     """
     sub_data = {"sub_name": sub_name, "pins": [], "graphics": []}
+    # Sub-symbol names are "<Symbol>_<unit>_<style>"; unit 0 = shared by all units
+    unit = 1
+    parts = sub_name.rsplit("_", 2)
+    if len(parts) == 3:
+        try:
+            unit = int(parts[1])
+        except ValueError:
+            pass
     for e in body:
         if not isinstance(e, list) or not e:
             continue
@@ -190,10 +198,12 @@ def _parse_subsymbol(sub_name: str, body: List[Any]) -> Dict[str, Any]:
         if k == "pin":
             pin_data = _parse_pin(e)
             if pin_data:
+                pin_data["unit"] = unit
                 sub_data["pins"].append(pin_data)
         elif k in ("rectangle", "circle", "arc", "polyline", "text", "bezier"):
             shape = _parse_graphic_element(e)
             if shape:
+                shape["unit"] = unit
                 sub_data["graphics"].append(shape)
     return sub_data
 

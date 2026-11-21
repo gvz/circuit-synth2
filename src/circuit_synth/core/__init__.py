@@ -2,6 +2,7 @@
 Core circuit primitives and utilities
 """
 
+from .bus import Bus, BusRef
 from .circuit import Circuit
 from .component import Component
 from .component_replacement import (
@@ -24,6 +25,8 @@ __all__ = [
     "Circuit",
     "Component",
     "Net",
+    "Bus",
+    "BusRef",
     "Pin",
     "circuit",
     "ComponentError",

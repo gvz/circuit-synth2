@@ -5,6 +5,7 @@ Tests the ERC module that integrates with kicad-cli sch erc command.
 """
 
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,6 +14,11 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 import circuit_synth as cs
+from circuit_synth.quality_assurance.erc import parse_erc_report
+
+FIXTURES = Path(__file__).parent / "fixtures" / "erc"
+ERC_SCHEMATIC = FIXTURES / "floating_regulator.kicad_sch"
+ERC_REPORT = FIXTURES / "floating_regulator_erc_kicad10.json"
 
 
 class TestERCViolation:
@@ -150,55 +156,48 @@ class TestERCResults:
 class TestRunERC:
     """Test run_erc function."""
 
-    @patch("subprocess.run")
-    @patch("circuit_synth.quality_assurance.erc.get_kicad_paths")
-    @patch("circuit_synth.quality_assurance.erc.validate_kicad_installation")
-    def test_run_erc_success(
-        self, mock_validate, mock_get_paths, mock_subprocess, tmp_path
-    ):
-        """Should run ERC successfully and parse results."""
-        # Create temp schematic file
-        sch_file = tmp_path / "test.kicad_sch"
-        sch_file.write_text("(kicad_sch)")
+    def test_parse_report_reads_violations_from_every_sheet(self):
+        """KiCad nests violations under sheets[]; all of them must be read."""
+        data = json.loads(ERC_REPORT.read_text())
 
-        # Mock KiCAD paths
-        mock_get_paths.return_value = {"kicad-cli": "/usr/bin/kicad-cli"}
-        mock_validate.return_value = True
+        violations, errors, warnings = parse_erc_report(data)
 
-        # Mock subprocess result
-        mock_result = Mock()
-        mock_result.returncode = 5  # Violations exist
-        mock_result.stderr = ""
-        mock_subprocess.return_value = mock_result
+        assert len(violations) == 9
+        assert (errors, warnings) == (8, 1)
 
-        # Mock JSON output
-        erc_data = {
-            "violations": [
-                {
-                    "type": "unconnected_pin",
-                    "severity": "warning",
-                    "description": "Unconnected Pin 1 on U1",
-                    "location": {"x": 27.94, "y": 17.78},
-                    "reference": "U1",
-                    "pin": "1",
-                }
-            ],
-            "error_count": 0,
-            "warning_count": 1,
-        }
+    def test_parse_report_takes_symbol_and_pin_from_item(self):
+        """The reference and pin live only in the item description text."""
+        data = json.loads(ERC_REPORT.read_text())
 
-        with patch("builtins.open", create=True) as mock_open:
-            mock_open.return_value.__enter__.return_value.read.return_value = (
-                json.dumps(erc_data)
-            )
+        violations, _, _ = parse_erc_report(data)
 
-            results = cs.run_erc(str(sch_file))
+        driven = [v for v in violations if v.type == "power_pin_not_driven"]
+        assert {(v.component, v.pin) for v in driven} == {("U1", "3"), ("U1", "1")}
+        vi = next(v for v in driven if v.pin == "3")
+        assert vi.items == ["Symbol U1 Pin 3 [VI, Power input, Line]"]
+        labels = [v for v in violations if v.items[0].startswith("Hierarchical")]
+        assert all(v.component is None and v.pin is None for v in labels)
 
-        assert results.error_count == 0
+    def test_parse_report_scales_positions_to_report_units(self):
+        """KiCad 10 writes item positions divided by 100; U1 pin 3 is at 30.48 mm."""
+        data = json.loads(ERC_REPORT.read_text())
+
+        violations, _, _ = parse_erc_report(data)
+
+        vi = next(v for v in violations if v.pin == "3")
+        assert vi.location == pytest.approx((30.48, 30.48))
+
+    @pytest.mark.skipif(
+        shutil.which("kicad-cli") is None, reason="kicad-cli not installed"
+    )
+    def test_run_erc_finds_kicad_cli_and_reports_real_violations(self):
+        """run_erc locates kicad-cli itself and matches KiCad's own counts."""
+        results = cs.run_erc(str(ERC_SCHEMATIC))
+
+        assert len(results.violations) == 9
+        assert results.error_count == 8
         assert results.warning_count == 1
-        assert len(results.violations) == 1
-        assert results.violations[0].component == "U1"
-        assert results.violations[0].location == (27.94, 17.78)
+        assert ("U1", "2") in {(v.component, v.pin) for v in results.violations}
 
     def test_run_erc_file_not_found(self):
         """Should raise FileNotFoundError for missing schematic."""
@@ -207,9 +206,7 @@ class TestRunERC:
 
     @patch("circuit_synth.quality_assurance.erc.get_kicad_paths")
     @patch("circuit_synth.quality_assurance.erc.validate_kicad_installation")
-    def test_run_erc_kicad_not_found(
-        self, mock_validate, mock_get_paths, tmp_path
-    ):
+    def test_run_erc_kicad_not_found(self, mock_validate, mock_get_paths, tmp_path):
         """Should raise error when KiCAD not installed."""
         # Create temp schematic file
         sch_file = tmp_path / "test.kicad_sch"
@@ -234,7 +231,7 @@ class TestRunERC:
         sch_file.write_text("(kicad_sch)")
 
         # Mock KiCAD paths
-        mock_get_paths.return_value = {"kicad-cli": "/usr/bin/kicad-cli"}
+        mock_get_paths.return_value = {"cli": "/usr/bin/kicad-cli"}
         mock_validate.return_value = True
 
         # Mock subprocess failure

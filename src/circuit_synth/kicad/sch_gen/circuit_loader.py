@@ -11,9 +11,11 @@ import json
 import logging
 import uuid as uuid_module
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from kicad_sch_api.core.types import Point, SchematicPin, SchematicSymbol
+
+from circuit_synth.core.bus import BusRef
 
 logger = logging.getLogger(__name__)
 
@@ -63,16 +65,24 @@ class Net:
         self.trace_current = None
         self.impedance = None
         self.properties = {}
+        # Bus membership, or None for nets that are not part of a bus.
+        self.bus: Optional[BusRef] = None
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "Net":
-        """Create Net from dictionary representation."""
+        """Create Net from dictionary representation.
+
+        A ``"bus"`` entry, if present and non-empty, is deserialized into a
+        :class:`BusRef`. Older netlists without it yield ``bus=None``.
+        """
         net = Net(data.get("name", ""))
         net.is_power = data.get("is_power", False)
         net.power_symbol = data.get("power_symbol")
         net.trace_current = data.get("trace_current")
         net.impedance = data.get("impedance")
         net.properties = data.get("properties", {})
+        bus = data.get("bus")
+        net.bus = BusRef.from_dict(bus) if bus else None
         return net
 
     def __repr__(self):
@@ -234,6 +244,10 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
             on_board=not dnp_value,  # If DNP, exclude from board
         )
 
+        # Pins the user marked with Component.no_connect(): the writer puts
+        # a KiCad no-connect flag on each.
+        comp._cs_no_connect_pins = list(comp_dict.get("no_connect_pins", []))
+
         # Parse pins and convert to SchematicPin
         pin_list = comp_dict.get("pins", [])
         for p in pin_list:
@@ -271,6 +285,7 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
                 "trace_current": net_info.get("trace_current"),
                 "impedance": net_info.get("impedance"),
                 "properties": net_info.get("properties", {}),
+                "bus": net_info.get("bus"),
             }
             net_obj = Net.from_dict(net_dict)
 
@@ -279,17 +294,16 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
             comp_ref = conn["component"]
             pin_data = conn["pin"]
 
-            # Pin numbers are unique within a symbol; pin names are not (several
-            # GND pins, or empty names on passives such as Device:R), so the
-            # number is the preferred identifier.
+            # Pin numbers are unique within a symbol; names are not (unnamed
+            # pins are "" or "~", ICs repeat names like "GND"). Prefer the number.
             pin_identifier = None
 
-            if str(pin_data.get("number", "")).strip():
+            if str(pin_data.get("number", "")) != "":
                 pin_identifier = str(pin_data["number"])
                 logger.debug(
                     f"Using pin number '{pin_identifier}' for {comp_ref} in net {net_name}"
                 )
-            elif pin_data.get("name") and pin_data["name"] != "~":
+            elif pin_data.get("name", "") not in ("", "~"):
                 pin_identifier = pin_data["name"]
                 logger.debug(
                     f"Using pin name '{pin_identifier}' for {comp_ref} in net {net_name}"

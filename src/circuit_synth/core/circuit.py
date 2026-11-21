@@ -615,6 +615,7 @@ class Circuit:
         generate_ratsnest: bool = True,
         update_source_refs: Optional[bool] = None,
         preserve_user_components: bool = False,
+        draw_wires: bool = False,
     ) -> Dict[str, Any]:
         """
         Generate a complete KiCad project (schematic + PCB) from this circuit.
@@ -637,6 +638,7 @@ class Circuit:
             preserve_user_components: Keep components in KiCad that don't exist in Python (default: False)
                                      False: Python is source of truth - delete components not in Python
                                      True: Preserve all components in KiCad, even if not in Python
+            draw_wires: Draw real wires inside small component groups instead of labels only (default: False)
 
         Returns:
             dict: Result dictionary containing:
@@ -766,6 +768,7 @@ class Circuit:
                 draw_bounding_boxes=draw_bounding_boxes,
                 generate_ratsnest=generate_ratsnest,
                 preserve_user_components=preserve_user_components,
+                draw_wires=draw_wires,
             )
 
             if result.get("success", True):  # Default to success if not specified

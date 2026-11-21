@@ -33,6 +33,7 @@ STANDARD_COMPONENT_FIELDS = {
     "uuid",
     "reference",  # KiCad API field
     "lib_id",  # KiCad API field
+    "no_connect_pins",  # Component.no_connect(): drawn as flags, not a field
 }
 
 

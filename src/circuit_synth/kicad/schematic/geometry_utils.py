@@ -311,6 +311,21 @@ class GeometryUtils:
         logger.debug(f"  Input: anchor=({anchor_x}, {anchor_y}), pin_angle={pin_angle}°, comp_rot={component_rotation}°")
 
         # Rotate coords by component rotation
+        #
+        # NOTE (2026-11): circuit_synth.kicad.sch_gen.local_wiring.geometry._rotate
+        # uses the *opposite* sign convention from this block: it computes
+        # (x cos + y sin, -x sin + y cos) instead of (x cos - y sin, x sin + y
+        # cos). The local_wiring convention is the one that was checked
+        # against real kicad-cli netlist export output (see
+        # test_rotation_follows_kicad_counter_clockwise and
+        # test_rotated_satellite_pins_match_kicad) and found correct for
+        # rotated symbols (e.g. a Device:R at 90/270 degrees). This function
+        # has not been re-verified the same way, so treat it as suspect for
+        # rotated symbols on the synchronizer path (synchronizer.py uses this
+        # method at the call sites around lines 529 and 758). Per explicit
+        # controller ruling, the sync path's behavior is NOT changed here —
+        # that is an explicit non-goal of the local-wiring plan and would
+        # need its own tests. This comment only records the divergence.
         r = math.radians(component_rotation)
         local_x = anchor_x
         local_y = -anchor_y  # KiCad Y axis is inverted

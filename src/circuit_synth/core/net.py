@@ -1,6 +1,6 @@
 # FILE: src/circuit_synth/core/net.py
 
-from typing import Optional, Set, Any, Dict
+from typing import TYPE_CHECKING, Optional, Set, Any, Dict
 
 from loguru import logger
 
@@ -8,6 +8,9 @@ from ._logger import context_logger
 from .decorators import get_current_circuit
 from .exception import CircuitSynthError
 from .power_net_registry import is_power_net, get_power_symbol
+
+if TYPE_CHECKING:
+    from .bus import BusRef
 
 
 class Net:
@@ -97,6 +100,7 @@ class Net:
         self.trace_current = trace_current
         self.impedance = impedance
         self.properties: Dict[str, Any] = properties
+        self.bus: Optional["BusRef"] = None
 
         # Validate at construction time
         self._validate_construction()
@@ -157,7 +161,7 @@ class Net:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize Net to dictionary for JSON encoding."""
-        return {
+        result: Dict[str, Any] = {
             "name": self.name,
             "is_power": self.is_power,
             "power_symbol": self.power_symbol,
@@ -165,6 +169,9 @@ class Net:
             "impedance": self.impedance,
             "properties": self.properties,
         }
+        if self.bus is not None:
+            result["bus"] = self.bus.to_dict()
+        return result
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "Net":
@@ -184,6 +191,10 @@ class Net:
         net.trace_current = data.get("trace_current")
         net.impedance = data.get("impedance")
         net.properties = data.get("properties", {})
+        from .bus import BusRef
+
+        bus_data = data.get("bus")
+        net.bus = BusRef.from_dict(bus_data) if bus_data else None
         return net
 
     def __repr__(self):

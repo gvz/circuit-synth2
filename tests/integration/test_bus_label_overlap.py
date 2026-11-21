@@ -30,7 +30,11 @@ Box = Tuple[float, float, float, float]
 
 
 def _label_box(x: float, y: float, angle: float, text: str) -> Box:
-    """Approximate the drawn extent of a hierarchical label in schematic coords."""
+    """Approximate the drawn extent of a net label in schematic coords.
+
+    Sized for a hierarchical label (arrow shape + text); conservative for
+    local labels, which have no shape.
+    """
     length = LABEL_SIZE + len(text) * CHAR_WIDTH  # shape arrow + text
     angle = round(angle) % 360
     if angle == 0:  # text extends to the right
@@ -49,7 +53,7 @@ def _overlaps(a: Box, b: Box) -> bool:
 
 def _parse_labels(content: str) -> List[Tuple[str, float, float, float]]:
     pattern = re.compile(
-        r'\(hierarchical_label "([^"]+)".*?\(at ([\d.\-]+) ([\d.\-]+) ([\d.\-]+)\)',
+        r'\((?:hierarchical_)?label "([^"]+)".*?\(at ([\d.\-]+) ([\d.\-]+) ([\d.\-]+)\)',
         re.DOTALL,
     )
     return [

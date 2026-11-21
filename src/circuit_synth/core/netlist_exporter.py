@@ -236,13 +236,21 @@ class NetlistExporter:
         # 2) Gather net usage only from our local components
         #    (including any net that actually comes from a parent)
         net_to_pins = {}
+        pin_nets: Dict[str, Any] = {}
         for comp in self.circuit._components.values():
+            # _pins can hold the same Pin under several keys (lookups by
+            # name add alias entries); export each physical pin once.
+            seen_pins = set()
             for pin_id, pin_obj in comp._pins.items():
+                if id(pin_obj) in seen_pins:
+                    continue
+                seen_pins.add(id(pin_obj))
                 net_obj = pin_obj.net
                 if net_obj is None:
                     continue
 
                 net_name = net_obj.name
+                pin_nets.setdefault(net_name, net_obj)
 
                 if net_name not in net_to_pins:
                     net_to_pins[net_name] = []
@@ -262,9 +270,19 @@ class NetlistExporter:
         for net_name, pin_list in net_to_pins.items():
             # Find the Net object to include its metadata
             net_obj = self.circuit._nets.get(net_name)
+            if net_obj is None:
+                # A net owned by a parent sheet is not in this circuit's _nets;
+                # keep its metadata when it is a bus member so the bus survives.
+                inherited = pin_nets.get(net_name)
+                # Same for power nets: their power symbol must be drawn on
+                # every sheet the net reaches, not only the owning one.
+                if inherited is not None and (
+                    inherited.bus is not None or inherited.is_power
+                ):
+                    net_obj = inherited
             if net_obj:
                 # Include Net properties along with nodes
-                data["nets"][net_name] = {
+                net_entry: Dict[str, Any] = {
                     "nodes": pin_list,  # Changed from "connections" to "nodes" for KiCad compatibility
                     "is_power": net_obj.is_power,
                     "power_symbol": net_obj.power_symbol,
@@ -272,6 +290,9 @@ class NetlistExporter:
                     "impedance": net_obj.impedance,
                     "properties": net_obj.properties,
                 }
+                if net_obj.bus is not None:
+                    net_entry["bus"] = net_obj.bus.to_dict()
+                data["nets"][net_name] = net_entry
             else:
                 # Fallback: just nodes as direct list (for backward compatibility)
                 data["nets"][net_name] = pin_list

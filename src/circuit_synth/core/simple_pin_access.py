@@ -102,11 +102,14 @@ class SimplifiedPinAccess:
         if isinstance(pin_id, int):
             pin_id = str(pin_id)
 
-        # Store by pin number
-        self._pins[pin_id] = new_pin
+        # Store by the pin's own number. After `comp["GND_1"] += net`, Python
+        # calls __setitem__("GND_1", pin); storing under that name would add
+        # an alias entry and make every consumer of _pins see the pin twice.
+        self._pins[str(new_pin.num) if new_pin.num else pin_id] = new_pin
 
         # Update name lookup if applicable
         if hasattr(self, "_pin_names") and new_pin.name and new_pin.name != "~":
             if new_pin.name not in self._pin_names:
                 self._pin_names[new_pin.name] = []
-            self._pin_names[new_pin.name].append(new_pin)
+            if not any(p is new_pin for p in self._pin_names[new_pin.name]):
+                self._pin_names[new_pin.name].append(new_pin)
