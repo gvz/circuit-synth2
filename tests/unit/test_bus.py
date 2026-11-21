@@ -63,3 +63,19 @@ def test_exporter_writes_bus_for_members_only():
     nets = t().to_dict()["nets"]
     assert nets["D0"]["bus"] == {"name": "D", "width": 2, "index": 0}
     assert "bus" not in nets["X"]
+
+
+def test_exporter_keeps_bus_for_member_net_owned_by_parent():
+    @circuit(name="kid")
+    def kid(data):
+        r = Component(symbol="Device:R", ref="R", value="1k")
+        r[1] += data[0]
+        r[2] += Net("G")
+
+    @circuit(name="par")
+    def par():
+        kid(Bus("D", 2))
+
+    sub = par().to_dict()["subcircuits"][0]
+    assert sub["nets"]["D0"]["bus"] == {"name": "D", "width": 2, "index": 0}
+    assert len(sub["nets"]["D0"]["nodes"]) == 1

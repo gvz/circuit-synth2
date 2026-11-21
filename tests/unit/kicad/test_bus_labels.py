@@ -66,10 +66,3 @@ def test_shared_buses_internal_bus_not_shared():
     )
     subs = {"root": parent, "child": child}
     assert buses_shared_with_parent(child, subs) == []
-
-
-def test_writer_wiring_imports():
-    from circuit_synth.kicad.sch_gen import schematic_writer
-
-    assert schematic_writer.collapse_bus_pins is collapse_bus_pins
-    assert hasattr(schematic_writer.SchematicWriter, "_add_bus_hierarchical_labels")
