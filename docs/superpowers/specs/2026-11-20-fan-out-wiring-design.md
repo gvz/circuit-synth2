@@ -291,3 +291,55 @@ the farthest slots on a crowded side grow past 60 mm. Jogs whose cross-axis
 spans do not overlap can share a lane, shortening the later paths and
 letting some of the 9 resistors (and the 12 left on U12) fit under the
 unchanged cap. The cap and thresholds were not changed.
+
+### After longer fan wires for two-pin nets (2026-11-21)
+
+Measured at HEAD ea42c55 (per-candidate fan cap: 90 mm on a net with exactly
+two pins on the sheet, 60 mm otherwise), same board and settings as above,
+fresh output directories. Baseline is the previous log of the 60 mm code on
+the same board. Output: `final3_wire` and `final3_label` in the scratchpad.
+
+| Quantity | Before | After |
+| --- | --- | --- |
+| Wired pins, U11 (lan9645_switch) | 43 | 63 |
+| Wired pins, U12 (jtag_uart_bridge) | 14 | **13** |
+| Wired pins, U13 / U14 | 8 / 3 | 8 / 3 |
+| Wired pins, U1 / U2-U8 each / U9 / U10 | 5 / 7 / 19 / 19 | unchanged |
+| Wired pins, all groups | 160 | 179 |
+| U11 fan-out placed | 21 of 28 | 28 of 28 |
+| U12 fan-out placed | 8 of 16 | 12 of 16 |
+| Wires: power / jtag_uart_bridge / lan9645_switch | 117 / 40 / 53 | 117 / 38 / 79 |
+| Labels (wire mode): power / jtag_uart_bridge / lan9645_switch | 113 / 144 / 181 | 113 / 147 / 160 |
+| Strap resistors with any wire (of 25) | 18 | 24 (only R38 has none) |
+| Strap resistors with both pins wired | 15 | 21 (R23, R28, R38, R47 not) |
+| Longest single wire segment, any sheet | 43.18 mm | 50.8 mm |
+| Oracle differences (135 groups) | 0 | 0 |
+| ERC errors, wire vs label mode | 783 vs 810 | 778 vs 810 |
+
+Result against the criterion: **not met for U12.** U12 wires 13 pins, one
+fewer than the baseline 14, although it now places 12 of 16 satellites (was
+8). The wires on `jtag_uart_bridge` go from 40 to 38 and its wire-mode labels
+from 144 to 147. All other groups wire at least as many pins as before. The
+cause on U12 was not investigated here; the placed count rose while the wired
+pin count fell, so some pins that were wired before (probably joins or fan
+paths displaced by the longer paths) are labels now. The criterion and the
+code were not adjusted.
+
+The gain is also larger than the 48 on U11 and 165 in total that the
+scratch measurement in the design predicted: U11 fans all 28 candidates (the
+scratch run had 24) and wires 63 pins. The scratch run is not reproduced
+here, so the difference is not explained. The one drop in the log is a single
+"Fan-out dropped over-length candidate" for R48 (on U12), followed by "no
+slot for R48; demoted".
+
+Longest single wire segment is 50.8 mm (lan9645_switch), 48.26 mm on
+jtag_uart_bridge and 38.1 mm on power. The fan cap bounds a whole fan path, so
+this is below the 90 mm limit; per-path totals were not extracted.
+
+Verification with `kicad-cli`:
+
+- Netlist oracle: wire mode 135 groups vs 135, zero differences either way;
+  label mode identical, and wire mode equals label mode exactly.
+- ERC, wire mode 778 errors vs label mode 810. `pin_not_connected` is 748 in
+  both; `hier_label_mismatch` drops from 62 to 30. Warnings are equal (131
+  `lib_symbol_issues`, 3 `footprint_link_issues`). ERC is no worse.
