@@ -11,9 +11,11 @@ import json
 import logging
 import uuid as uuid_module
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from kicad_sch_api.core.types import Point, SchematicPin, SchematicSymbol
+
+from circuit_synth.core.bus import BusRef
 
 logger = logging.getLogger(__name__)
 
@@ -63,16 +65,24 @@ class Net:
         self.trace_current = None
         self.impedance = None
         self.properties = {}
+        # Bus membership, or None for nets that are not part of a bus.
+        self.bus: Optional[BusRef] = None
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "Net":
-        """Create Net from dictionary representation."""
+        """Create Net from dictionary representation.
+
+        A ``"bus"`` entry, if present and non-empty, is deserialized into a
+        :class:`BusRef`. Older netlists without it yield ``bus=None``.
+        """
         net = Net(data.get("name", ""))
         net.is_power = data.get("is_power", False)
         net.power_symbol = data.get("power_symbol")
         net.trace_current = data.get("trace_current")
         net.impedance = data.get("impedance")
         net.properties = data.get("properties", {})
+        bus = data.get("bus")
+        net.bus = BusRef.from_dict(bus) if bus else None
         return net
 
     def __repr__(self):
@@ -271,6 +281,7 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
                 "trace_current": net_info.get("trace_current"),
                 "impedance": net_info.get("impedance"),
                 "properties": net_info.get("properties", {}),
+                "bus": net_info.get("bus"),
             }
             net_obj = Net.from_dict(net_dict)
 
