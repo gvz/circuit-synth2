@@ -1549,12 +1549,16 @@ class SchematicWriter:
             return
         if "hierarchical_labels" not in self.schematic._data:
             self.schematic._data["hierarchical_labels"] = []
-        rotation = 180.0
+        # Rotation 0: the flag sits at the anchor and the text runs right, so
+        # the label stays inside the drawing frame (a 180-degree label at the
+        # frame corner would run left across the border). y = 15.24 keeps them
+        # above the pin labels of a typical top component row (y ~ 25 mm).
+        rotation = 0.0
         for k, ref in enumerate(buses):
             self.schematic._data["hierarchical_labels"].append(
                 {
                     "uuid": str(uuid_module.uuid4()),
-                    "position": {"x": 12.7, "y": 12.7 + 2.54 * k},
+                    "position": {"x": 25.4, "y": 15.24 + 2.54 * k},
                     "text": ref.label,
                     "rotation": rotation,
                     "size": 1.27,
