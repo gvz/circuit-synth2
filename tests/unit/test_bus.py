@@ -2,8 +2,8 @@
 
 import pytest
 
+from circuit_synth import Component, Net, circuit
 from circuit_synth.core.bus import Bus, BusRef
-from circuit_synth.core.net import Net
 
 
 def test_bus_members_are_named_nets():
@@ -49,3 +49,17 @@ def test_busref_label_and_dict():
     ref = BusRef("D", 4, 2)
     assert ref.label == "D[0..3]"
     assert BusRef.from_dict(ref.to_dict()) == ref
+
+
+def test_exporter_writes_bus_for_members_only():
+    @circuit(name="t")
+    def t():
+        r = Component(symbol="Device:R", ref="R", value="1k")
+        data = Bus("D", 2)
+        other = Net("X")
+        r[1] += data[0]
+        r[2] += other
+
+    nets = t().to_dict()["nets"]
+    assert nets["D0"]["bus"] == {"name": "D", "width": 2, "index": 0}
+    assert "bus" not in nets["X"]

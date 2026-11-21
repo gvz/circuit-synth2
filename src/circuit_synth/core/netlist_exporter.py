@@ -264,7 +264,7 @@ class NetlistExporter:
             net_obj = self.circuit._nets.get(net_name)
             if net_obj:
                 # Include Net properties along with nodes
-                data["nets"][net_name] = {
+                net_entry: Dict[str, Any] = {
                     "nodes": pin_list,  # Changed from "connections" to "nodes" for KiCad compatibility
                     "is_power": net_obj.is_power,
                     "power_symbol": net_obj.power_symbol,
@@ -272,6 +272,9 @@ class NetlistExporter:
                     "impedance": net_obj.impedance,
                     "properties": net_obj.properties,
                 }
+                if net_obj.bus is not None:
+                    net_entry["bus"] = net_obj.bus.to_dict()
+                data["nets"][net_name] = net_entry
             else:
                 # Fallback: just nodes as direct list (for backward compatibility)
                 data["nets"][net_name] = pin_list
