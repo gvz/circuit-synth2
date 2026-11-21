@@ -91,12 +91,15 @@ def test_shared_buses_sibling_only_parent():
     assert buses_shared_with_parent(subs["mem"], subs) == [BusRef("D", 2, 0)]
 
 
-def test_shared_net_names_identity_wins_over_name_match():
-    shared = NS(name="A", bus=None)
-    child = _circ("child", [shared, NS(name="B", bus=None)])
-    parent = _circ("root", [shared, NS(name="B", bus=None)], ["child"])
-    subs = {"root": parent, "child": child}
-    assert shared_net_names(parent, parent.child_instances[0], subs) == ["A"]
+def test_shared_net_names_matches_by_name_and_includes_siblings():
+    # Names, not object identity, decide sharing (sheet_interface rule); a net
+    # used only by a sibling crosses too, even when the parent has own nets.
+    child = _circ("child", [NS(name="A", bus=None), NS(name="S", bus=None)])
+    sib = _circ("sib", [NS(name="S", bus=None)])
+    parent = _circ("root", [NS(name="A", bus=None), NS(name="P", bus=None)])
+    parent.child_instances = [{"sub_name": "child"}, {"sub_name": "sib"}]
+    subs = {"root": parent, "child": child, "sib": sib}
+    assert shared_net_names(parent, parent.child_instances[0], subs) == ["A", "S"]
 
 
 def test_shared_net_names_name_match_fallback():

@@ -43,12 +43,17 @@ class SheetDef:
     max_y: float  # Usable area bottom boundary
 
 
-# Supported sheet sizes with usable areas (avoiding title blocks)
-# A4 portrait: 210×297mm, usable area leaves ~10mm margins
-# A3 landscape: 420×297mm, usable area leaves ~10mm margins
+# Supported sheet sizes with usable areas (avoiding title blocks), smallest
+# first so place_components() tries the smallest sheet a design fits on.
+# A4/A3 margins are KiCad's actual title-block cutouts for those two sizes;
+# A2/A1/A0 reuse A3's right/bottom margin (13.0/20.0mm) since KiCad does not
+# grow the title block for larger paper.
 SHEET_SIZES = [
     SheetDef("A4", 297.0, 210.0, 12.7, 12.7, 284.48, 165.10),
     SheetDef("A3", 420.0, 297.0, 12.7, 12.7, 407.0, 277.0),
+    SheetDef("A2", 594.0, 420.0, 12.7, 12.7, 581.0, 400.0),
+    SheetDef("A1", 841.0, 594.0, 12.7, 12.7, 828.0, 574.0),
+    SheetDef("A0", 1189.0, 841.0, 12.7, 12.7, 1176.0, 821.0),
 ]
 
 
@@ -74,7 +79,8 @@ class TextFlowPlacer:
     ) -> Tuple[List[Tuple[str, float, float]], str]:
         """
         Place components using text-flow algorithm.
-        Tries A4 first, then A3 if overflow. Throws error if A3 overflows.
+        Tries each size in SHEET_SIZES, smallest first. Throws error if even
+        the largest size (A0) overflows.
 
         Args:
             component_bboxes: List of (ref, width, height) tuples
@@ -84,7 +90,7 @@ class TextFlowPlacer:
             where placements = [(ref, center_x, center_y), ...]
 
         Raises:
-            ValueError: If components don't fit on A3 sheet
+            ValueError: If components don't fit on the largest supported sheet
         """
         print(f"\n{'='*80}")
         print(f"🔤 TEXT-FLOW PLACEMENT ALGORITHM")
@@ -108,10 +114,11 @@ class TextFlowPlacer:
             else:
                 print(f"❌ Overflow on {sheet.name}, trying next size...\n")
 
-        # If we get here, even A3 overflowed
+        # If we get here, even the largest supported sheet overflowed
+        largest = SHEET_SIZES[-1].name
         raise ValueError(
-            f"Components do not fit on A3 sheet (largest supported size). "
-            f"Reduce component count or implement larger sheet support."
+            f"Components do not fit on {largest} sheet (largest supported size). "
+            f"Reduce component count or split the sheet into multiple sheets."
         )
 
     def _try_place_on_sheet(

@@ -8,6 +8,8 @@ decide which buses need a vector hierarchical label.
 import logging
 from typing import Any, Dict, Iterator, List, Tuple
 
+from ..schematic import sheet_interface
+
 logger = logging.getLogger(__name__)
 
 # Signal names assumed to cross into a component-less hierarchical sheet.
@@ -24,23 +26,14 @@ _COMMON_HIERARCHICAL_SIGNALS = [
 ]
 
 
-def _net_list(nets: Any) -> List[Any]:
-    """Return nets as a list, given either a dict (by name) or an iterable."""
-    return list(nets.values()) if isinstance(nets, dict) else list(nets)
-
-
 def shared_net_names(
     parent: Any, child_info: Dict[str, Any], all_subcircuits: Dict[str, Any]
 ) -> List[str]:
     """Return the sorted, uncollapsed net names shared by ``parent`` and a child.
 
-    Selection order (first non-empty strategy wins for the first three):
-
-    1. Object identity between child and parent nets.
-    2. Name match against the parent's nets (circuits loaded from JSON).
-    3. If the parent has no nets: names that also appear in a sibling child.
-
-    Then names from ``child_info["instance_nets"]`` are added, or, for a
+    Base set: :func:`sheet_interface.shared_net_names` (child nets whose name
+    is used by the parent or a sibling), the same rule the hierarchical
+    synchronizer uses. Then names from ``child_info["instance_nets"]`` are added, or, for a
     child with no components but its own children, names inferred from the
     parent's nets.
 
@@ -54,31 +47,12 @@ def shared_net_names(
     """
     sub_name = child_info["sub_name"]
     child_circ = all_subcircuits[sub_name]
-
-    shared: List[str] = []
-    child_nets = _net_list(child_circ.nets)
-    parent_nets = _net_list(parent.nets)
-
-    # First try object identity (circuits created directly in Python)
-    for child_net in child_nets:
-        if any(parent_net is child_net for parent_net in parent_nets):
-            shared.append(child_net.name)
-
-    # Fall back to name matching (circuits loaded from JSON get new Net objects)
-    if not shared and parent_nets and child_nets:
-        parent_names = {n.name for n in parent_nets}
-        shared = [n.name for n in child_nets if n.name in parent_names]
-
-    # Parent has no nets: infer shared nets from sibling circuits
-    if not parent_nets and child_nets:
-        sibling_names = set()
-        for sibling_info in parent.child_instances:
-            if sibling_info["sub_name"] != sub_name:
-                sibling = all_subcircuits[sibling_info["sub_name"]]
-                sibling_names.update(n.name for n in _net_list(sibling.nets))
-        shared = [n.name for n in child_nets if n.name in sibling_names]
-
-    pin_list = sorted(shared)
+    siblings = [
+        all_subcircuits[info["sub_name"]]
+        for info in parent.child_instances
+        if info["sub_name"] != sub_name
+    ]
+    pin_list = sheet_interface.shared_net_names(child_circ, parent, siblings)
 
     # Parameters of child instances that contain only other subcircuits do not
     # show up as nets, so extract them from the instance connections.
