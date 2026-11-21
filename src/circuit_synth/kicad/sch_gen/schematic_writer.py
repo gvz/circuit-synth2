@@ -192,6 +192,10 @@ def find_pin_by_identifier(pins, identifier):
     Returns:
         The matching pin dictionary or None if not found
     """
+    # An empty identifier would match every unnamed pin
+    if identifier is None or str(identifier) == "":
+        return None
+
     # Try by pin_id
     pin = next((p for p in pins if str(p.get("pin_id")) == identifier), None)
     if pin:
