@@ -212,15 +212,18 @@ def test_wide_header_places_every_satellite_in_a_fan():
     _assert_fan_paths_join_pins(group, lib, nets, layout)
 
 
-def test_wide_header_fan_is_capped_by_wire_length():
-    # 12 satellites at a 7.62 mm slot pitch need more than FAN_MAX_LENGTH for
-    # the far ones; those stay demoted and every fanned path is within the cap.
-    group, lib, nets, layout = wide_header()
+def test_shared_net_fan_is_capped_by_wire_length():
+    # Three-pin nets keep the FAN_MAX_LENGTH cap: 12 satellites at a 7.62 mm
+    # slot pitch need more than that for the far ones, which stay demoted,
+    # and every fanned path is within the cap.
+    group, lib, nets, layout = wide_header_shared()
     refs = {s.ref for s in group.satellites}
     assert layout.fan
+    assert layout.demoted
     assert set(layout.fan) | layout.demoted == refs
     assert set(layout.placed) - {group.hub} == set(layout.fan)
     _assert_fan_paths_join_pins(group, lib, nets, layout)
+    assert max(_path_length(p) for p in layout.fan.values()) <= FAN_MAX_LENGTH + 1e-6
 
 
 def test_fan_cap_counts_sheet_pins():
