@@ -21,6 +21,7 @@ from local_wiring_cases import (
     two_hub_pins_one_net,
     two_sided_header,
     wide_header,
+    wide_header_mixed,
     wide_header_shared,
 )
 
@@ -223,7 +224,9 @@ def test_shared_net_fan_is_capped_by_wire_length():
     assert set(layout.fan) | layout.demoted == refs
     assert set(layout.placed) - {group.hub} == set(layout.fan)
     _assert_fan_paths_join_pins(group, lib, nets, layout)
-    assert max(_path_length(p) for p in layout.fan.values()) <= FAN_MAX_LENGTH + 1e-6
+    for ref, path in layout.fan.items():
+        assert _path_length(path) <= FAN_MAX_LENGTH + 1e-6, ref
+    assert len(layout.fan) < len(wide_header()[3].fan)
 
 
 def test_fan_cap_counts_sheet_pins():
@@ -245,12 +248,19 @@ def test_two_pin_fan_may_exceed_sixty():
     assert max(lengths) <= FAN_MAX_LENGTH_SOLE + 1e-6
 
 
-def test_shared_net_fan_stays_at_sixty():
-    _, _, _, layout = wide_header_shared()
+def test_fan_caps_differ_per_net_on_one_hub():
+    group, lib, nets, layout = wide_header_mixed()
+    sats = {s.ref: s for s in group.satellites}
     assert layout.fan
-    for ref, path in layout.fan.items():
-        assert _path_length(path) <= FAN_MAX_LENGTH + 1e-6, ref
-    assert len(layout.fan) < len(wide_header()[3].fan)
+    _assert_fan_paths_join_pins(group, lib, nets, layout)
+    two_pin = [
+        r for r in layout.fan if fan_cap(sats[r].net, nets) == FAN_MAX_LENGTH_SOLE
+    ]
+    three_pin = [r for r in layout.fan if fan_cap(sats[r].net, nets) == FAN_MAX_LENGTH]
+    assert two_pin
+    assert any(_path_length(layout.fan[r]) > FAN_MAX_LENGTH for r in two_pin)
+    for ref in three_pin:
+        assert _path_length(layout.fan[ref]) <= FAN_MAX_LENGTH + 1e-6, ref
 
 
 @pytest.mark.parametrize("builder", [wide_header, two_sided_header, adjacent_pins])

@@ -225,6 +225,26 @@ def wide_header_shared(n: int = 12):
     return build(symbols, nets)
 
 
+def wide_header_mixed(n: int = 12):
+    """``wide_header(n)`` with a test point on every even-numbered fanned net.
+
+    Even ``vdd_io_c_1v8_i`` nets gain pin 1 of the one-pin part ``TPi`` and
+    have three pins (60 mm fan cap); odd nets keep two pins (90 mm cap). Both
+    caps therefore apply to otherwise identical candidates on one hub.
+    """
+    nets = []
+    for i in range(1, n + 1):
+        pins = [("J1", str(i)), (f"R{i}", "1")]
+        if i % 2 == 0:
+            pins.append((f"TP{i}", "1"))
+        nets.append(N(f"vdd_io_c_1v8_{i}", *pins))
+        nets.append(N(f"OUT_{i}", (f"R{i}", "2")))
+    symbols = {"J1": f"Connector_Generic:Conn_01x{n:02d}"}
+    symbols.update({f"R{i}": R for i in range(1, n + 1)})
+    symbols.update({f"TP{i}": "Connector:TestPoint" for i in range(2, n + 1, 2)})
+    return build(symbols, nets)
+
+
 def wide_header_with_third_pin():
     """Wide header whose first net also lands on a second hub pin.
 
