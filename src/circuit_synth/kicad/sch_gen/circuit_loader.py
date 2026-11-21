@@ -279,20 +279,20 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
             comp_ref = conn["component"]
             pin_data = conn["pin"]
 
-            # Enhanced pin identification - store the most specific identifier available
+            # Pin numbers are unique within a symbol; pin names are not (several
+            # GND pins, or empty names on passives such as Device:R), so the
+            # number is the preferred identifier.
             pin_identifier = None
 
-            # First check if name is available (most specific)
-            if "name" in pin_data and pin_data["name"] != "~":
-                pin_identifier = pin_data["name"]
-                logger.debug(
-                    f"Using pin name '{pin_identifier}' for {comp_ref} in net {net_name}"
-                )
-            # Then check for number
-            elif "number" in pin_data:
+            if str(pin_data.get("number", "")).strip():
                 pin_identifier = str(pin_data["number"])
                 logger.debug(
                     f"Using pin number '{pin_identifier}' for {comp_ref} in net {net_name}"
+                )
+            elif pin_data.get("name") and pin_data["name"] != "~":
+                pin_identifier = pin_data["name"]
+                logger.debug(
+                    f"Using pin name '{pin_identifier}' for {comp_ref} in net {net_name}"
                 )
             # Finally fall back to pin_id
             else:

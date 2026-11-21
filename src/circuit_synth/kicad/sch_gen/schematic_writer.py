@@ -844,7 +844,10 @@ class SchematicWriter:
         # Use text-flow placement
         try:
             from ..kicad_symbol_cache import SymbolLibCache
-            from ..schematic.text_flow_placement import place_with_text_flow
+            from ..schematic.text_flow_placement import (
+                place_with_text_flow,
+                snap_to_grid,
+            )
             from .symbol_geometry import SymbolBoundingBoxCalculator
 
             placement_start = time.perf_counter()
@@ -856,6 +859,9 @@ class SchematicWriter:
             # Add components individually (multi-unit components will be placed side-by-side)
             # Create unique placement keys for multi-unit components
             placement_key_map = {}  # Maps unique placement key -> component
+            # Offset of the bbox center from the symbol origin (schematic coords).
+            # Label-heavy symbols have asymmetric bboxes, so the origin is not the center.
+            bbox_center_offsets = {}
             for comp in components_needing_placement:
                 # Create unique key for placement (reference + unit number)
                 unit_num = getattr(comp, "unit", 1)
@@ -881,11 +887,18 @@ class SchematicWriter:
                     )
                     min_x, min_y, max_x, max_y = (
                         SymbolBoundingBoxCalculator.calculate_bounding_box(
-                            lib_data, include_properties=True
+                            lib_data,
+                            include_properties=True,
+                            pin_net_map=self._build_pin_net_map(comp, lib_data),
                         )
                     )
                     width = max_x - min_x
                     height = max_y - min_y
+                    # Library coords are y-up, schematic coords are y-down
+                    bbox_center_offsets[placement_key] = (
+                        (min_x + max_x) / 2,
+                        -(min_y + max_y) / 2,
+                    )
                     print(
                         f"🔍 PLACEMENT: Calculated bbox for {placement_key}: {width:.2f} x {height:.2f} mm",
                         file=sys.stderr,
@@ -979,7 +992,12 @@ class SchematicWriter:
             # Apply to components (each unit placed independently using unique keys)
             for placement_key, comp in placement_key_map.items():
                 if placement_key in placement_map:
-                    x, y = placement_map[placement_key]
+                    center_x, center_y = placement_map[placement_key]
+                    offset_x, offset_y = bbox_center_offsets.get(
+                        placement_key, (0.0, 0.0)
+                    )
+                    x = snap_to_grid(center_x - offset_x)
+                    y = snap_to_grid(center_y - offset_y)
                     comp.position = Point(x, y)
                     logger.debug(
                         f"      Applied position to {comp.reference} unit {getattr(comp, 'unit', 1)}: ({x}, {y})"
@@ -1036,6 +1054,35 @@ class SchematicWriter:
         logger.info(
             f"🏁 PLACE_COMPONENTS: ✅ PLACEMENT COMPLETE in {total_time*1000:.2f}ms"
         )
+
+    def _build_pin_net_map(self, comp, lib_data: dict) -> Dict[str, str]:
+        """
+        Map pin numbers of ``comp`` to the names of the nets connected to them.
+
+        Used to size pin labels by their real text during placement.
+
+        Args:
+            comp: Schematic symbol being placed
+            lib_data: Symbol library data containing the pin list
+
+        Returns:
+            Dict of pin number -> net name
+        """
+        pins = lib_data.get("pins", [])
+        circuit_nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        pin_net_map: Dict[str, str] = {}
+        for net in circuit_nets:
+            for comp_ref, pin_identifier in net.connections:
+                if comp_ref != comp.reference:
+                    continue
+                pin = find_pin_by_identifier(pins, str(pin_identifier))
+                if pin is not None:
+                    pin_net_map[str(pin.get("number"))] = net.name
+        return pin_net_map
 
     def _is_net_hierarchical(self, net_obj):
         """
