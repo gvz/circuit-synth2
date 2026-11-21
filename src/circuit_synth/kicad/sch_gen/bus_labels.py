@@ -4,6 +4,8 @@ from typing import Any, Dict, Iterable, List
 
 from circuit_synth.core.bus import BusRef
 
+from .sheet_pins import parent_instances, shared_net_names
+
 
 def _net_iter(nets: Any) -> Iterable[Any]:
     """Iterate nets given either a dict (by name) or an iterable of nets."""
@@ -29,22 +31,19 @@ def buses_shared_with_parent(
 ) -> List[BusRef]:
     """Return one BusRef (index 0) per bus of ``circuit`` that crosses to its parent.
 
-    A bus is shared when any member net name also appears in the parent's nets.
-    The root circuit has no parent, so the result is empty.
+    A bus is shared when any member net name is among the sheet pins the
+    parent creates for this child (see :func:`sheet_pins.shared_net_names`),
+    so the child's vector label always matches a parent sheet pin. Instances
+    under several parents are unioned. The root circuit has no parent, so the
+    result is empty.
     """
-    parent = None
-    for candidate in all_subcircuits.values():
-        children = getattr(candidate, "child_instances", None) or []
-        if any(c.get("sub_name") == circuit.name for c in children):
-            parent = candidate
-            break
-    if parent is None:
-        return []
+    crossing = set()
+    for parent, child_info in parent_instances(circuit, all_subcircuits):
+        crossing.update(shared_net_names(parent, child_info, all_subcircuits))
 
-    parent_names = {n.name for n in _net_iter(parent.nets)}
     found: Dict[str, BusRef] = {}
     for net in _net_iter(circuit.nets):
         bus = getattr(net, "bus", None)
-        if bus is not None and net.name in parent_names and bus.name not in found:
+        if bus is not None and net.name in crossing and bus.name not in found:
             found[bus.name] = BusRef(bus.name, bus.width, 0)
     return [found[k] for k in sorted(found)]

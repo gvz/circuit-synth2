@@ -106,6 +106,7 @@ from circuit_synth.kicad.schematic.placement import PlacementEngine, PlacementSt
 from ...core.circuit import Circuit
 from .collision_manager import SHEET_MARGIN
 from .bus_labels import buses_shared_with_parent, collapse_bus_pins
+from .sheet_pins import shared_net_names
 from .integrated_reference_manager import IntegratedReferenceManager
 
 # from .kicad_formatter import format_kicad_schematic  # Removed - using integrated formatter
@@ -1586,137 +1587,16 @@ class SchematicWriter:
 
             child_circ = self.all_subcircuits[sub_name]
 
-            # Get only SHARED nets for this subcircuit to create sheet pins
-            # Check which child nets have the SAME OBJECT REFERENCE as parent nets
-            # (not just matching names - must be the same Net object passed from parent to child)
-
-            shared_net_names = []
-            internal_net_names = []
-
-            # Handle both dict and list forms of .nets
+            # Sheet pins: nets shared between this circuit and the child (single
+            # source of truth, also used for the child's bus hierarchical labels)
+            pin_list = shared_net_names(
+                self.circuit, child_info, self.all_subcircuits
+            )
             child_nets = (
                 child_circ.nets.values()
                 if isinstance(child_circ.nets, dict)
                 else child_circ.nets
             )
-            parent_nets = (
-                self.circuit.nets.values()
-                if isinstance(self.circuit.nets, dict)
-                else self.circuit.nets
-            )
-
-            # First try object identity (works when circuits are created directly in Python)
-            for child_net in child_nets:
-                is_shared = False
-                for parent_net in parent_nets:
-                    if parent_net is child_net:  # Same object reference!
-                        is_shared = True
-                        break
-
-                if is_shared:
-                    shared_net_names.append(child_net.name)
-                else:
-                    internal_net_names.append(child_net.name)
-
-            # If object identity found no shared nets but we have nets to check, fall back to name matching
-            # (needed when circuits are loaded from JSON, which creates new Net objects)
-            if not shared_net_names and list(parent_nets) and list(child_nets):
-                shared_net_names = []
-                internal_net_names = []
-
-                parent_net_names_set = {n.name for n in parent_nets}
-                for child_net in child_nets:
-                    if child_net.name in parent_net_names_set:
-                        shared_net_names.append(child_net.name)
-                    else:
-                        internal_net_names.append(child_net.name)
-
-            # Special case: If parent has NO nets, infer shared nets by looking at sibling circuits
-            # Nets that appear in multiple children are likely shared parameters
-            if not list(parent_nets) and list(child_nets):
-                shared_net_names = []
-                internal_net_names = []
-
-                # Collect nets from all sibling circuits
-                sibling_net_names = set()
-                for sibling_info in self.circuit.child_instances:
-                    if (
-                        sibling_info["sub_name"] != sub_name
-                    ):  # Don't include current child
-                        sibling_circ = self.all_subcircuits[sibling_info["sub_name"]]
-                        sibling_nets = (
-                            sibling_circ.nets.values()
-                            if isinstance(sibling_circ.nets, dict)
-                            else sibling_circ.nets
-                        )
-                        sibling_net_names.update(n.name for n in sibling_nets)
-
-                # Nets that appear in both this child AND siblings are likely shared
-                for child_net in child_nets:
-                    if child_net.name in sibling_net_names:
-                        shared_net_names.append(child_net.name)
-                    else:
-                        internal_net_names.append(child_net.name)
-
-            pin_list = sorted(shared_net_names)
-
-            # CRITICAL FIX: Also include the parameters from child circuit instances
-            # For subcircuits that only contain other subcircuits (no components),
-            # the parameters won't show up as nets, so we need to extract them from
-            # the instance connections
-            if hasattr(child_info, "instance_nets") and child_info.get("instance_nets"):
-                # If instance_nets mapping is available, use it
-                instance_nets = child_info["instance_nets"]
-                for param_name, net_name in instance_nets.items():
-                    if net_name not in pin_list:
-                        pin_list.append(net_name)
-                pin_list = sorted(pin_list)
-            elif (
-                len(child_circ.components) == 0 and len(child_circ.child_instances) > 0
-            ):
-                # This is a hierarchical sheet with only subcircuits
-                # We need to infer the parameters from the parent circuit's nets
-                # that connect to this subcircuit instance
-                logger.debug(
-                    f"Subcircuit '{sub_name}' has no components, checking parent connections"
-                )
-
-                # Look for nets in the parent circuit that might connect to this instance
-                # This is a heuristic approach - ideally we'd have explicit parameter info
-                parent_nets = set()
-                for net in self.circuit.nets:
-                    # Add all parent nets as potential connections
-                    # In a more sophisticated implementation, we'd track which nets
-                    # actually connect to this specific subcircuit instance
-                    parent_nets.add(net.name)
-
-                # For now, use common signal names that are likely to be hierarchical connections
-                common_hierarchical_signals = [
-                    "VCC",
-                    "GND",
-                    "VIN",
-                    "VOUT",
-                    "INPUT",
-                    "OUTPUT",
-                    "FILTERED",
-                    "PROCESSED",
-                    "V_MONITOR",
-                ]
-                for signal in common_hierarchical_signals:
-                    if signal in parent_nets and signal not in pin_list:
-                        pin_list.append(signal)
-
-                # Also check the subcircuit's child instances to infer parameters
-                for child_inst in child_circ.child_instances:
-                    child_sub = self.all_subcircuits.get(child_inst["sub_name"])
-                    if child_sub:
-                        # Add any nets from child subcircuits that might be parameters
-                        for net in child_sub.nets:
-                            if net.name not in pin_list and net.name in parent_nets:
-                                pin_list.append(net.name)
-
-                pin_list = sorted(pin_list)
-                logger.info(f"Inferred hierarchical pins for '{sub_name}': {pin_list}")
 
             # Use pre-calculated position and size from placement
             # These were set by _place_components() text-flow algorithm
