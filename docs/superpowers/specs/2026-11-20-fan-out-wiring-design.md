@@ -327,9 +327,20 @@ measurement in the design predicted a larger gain (U11 48 from 43); on the
 current board the baseline already wires 61 pins, so the room for gain is
 small. Strap R23 stays split and R38 stays unwired.
 
+The strap rows and the wired-pin rows count different things. "Wired pins" is
+the per-group figure logged by `wires.py`: pins that sit on a routed net
+island. The strap rows come from a geometric scan of the saved schematic (a
+wire endpoint within 5.1 mm of the resistor's origin and no label on that wire
+group), so they are per resistor, not per group pin. R32's fan wire adds its
+hub pin and its pin 1 to the group count (+2, matching 27 to 28 placed); the
+strap scan also credits the wire at R32's other end, which the group count
+does not, so the strap delta (+1 resistor) and the pin delta (+2) are not
+comparable. R32's ground join stays skipped at 147 mm in the after run.
+
 Caps, from wrapping `allocate_fan` on the real code: 0 kept fan paths exceed
-their own cap; 29 candidates received the 90 mm cap and only 2 of their kept
-paths exceed 60 mm (60.96 mm and 64.77 mm). The longest fan path is 64.77 mm;
+their own cap; 29 cap entries received the 90 mm cap across all `allocate_fan`
+calls (drop-loop re-passes included, so this is not 29 distinct satellites);
+2 kept paths exceed 60 mm (60.96 mm and 64.77 mm). The longest fan path is 64.77 mm;
 the longest 60-capped path is 57.15 mm. The longest single wire segment on any
 sheet is 50.8 mm.
 

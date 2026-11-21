@@ -48,6 +48,12 @@ them.
 
 ## Approaches
 
+> Note (2026-11-21): the figures in Intent and Approaches (7 dropped straps,
+> U11 43 to 48, R23 demoted) were measured before the board edit of
+> 2026-11-21 10:02. The same-board measurement is in
+> `2026-11-20-fan-out-wiring-design.md`, "After longer fan wires for two-pin
+> nets"; it differs (U11 61 to 63, R32 gained, R23 stays split).
+
 - **Longer cap for two-pin nets only (chosen).** Measured on XZU65 with a
   scratch patch: U11 fans 24 of 28 (was 21), wired pins 43 to 48, straps R32,
   R33, R40 and R42 wired; U12 unchanged at 14; all groups 160 to 165 wired
