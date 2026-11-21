@@ -105,6 +105,7 @@ from circuit_synth.kicad.schematic.placement import PlacementEngine, PlacementSt
 # Import existing dependencies
 from ...core.circuit import Circuit
 from .collision_manager import SHEET_MARGIN
+from .bus_labels import buses_shared_with_parent, collapse_bus_pins
 from .integrated_reference_manager import IntegratedReferenceManager
 
 # from .kicad_formatter import format_kicad_schematic  # Removed - using integrated formatter
@@ -445,6 +446,7 @@ class SchematicWriter:
             f"⚡ STEP 3/8: Adding pin-level net labels for {len(self.circuit.nets)} nets..."
         )
         component_labels = self._add_pin_level_net_labels()
+        self._add_bus_hierarchical_labels()
         labels_time = time.perf_counter() - labels_start
         logger.info(f"✅ STEP 3/8: Net labels added in {labels_time*1000:.2f}ms")
         logger.debug(
@@ -1462,7 +1464,10 @@ class SchematicWriter:
 
                 # Determine label type: hierarchical if shared with parent OR used by children
                 # Local labels are ONLY for nets that are purely internal to this sheet
-                is_hierarchical = self._is_net_hierarchical(net)
+                is_hierarchical = (
+                    getattr(net, "bus", None) is None
+                    and self._is_net_hierarchical(net)
+                )
                 label_type = (
                     LabelType.HIERARCHICAL if is_hierarchical else LabelType.LOCAL
                 )
@@ -1533,6 +1538,30 @@ class SchematicWriter:
                 )
 
         return component_labels
+
+    def _add_bus_hierarchical_labels(self) -> None:
+        """Add one vector hierarchical label per bus shared with the parent sheet."""
+        from ..schematic.label_utils import calculate_hierarchical_label_justify
+
+        buses = buses_shared_with_parent(self.circuit, self.all_subcircuits)
+        if not buses:
+            return
+        if "hierarchical_labels" not in self.schematic._data:
+            self.schematic._data["hierarchical_labels"] = []
+        rotation = 180.0
+        for k, ref in enumerate(buses):
+            self.schematic._data["hierarchical_labels"].append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "position": {"x": 12.7, "y": 12.7 + 2.54 * k},
+                    "text": ref.label,
+                    "rotation": rotation,
+                    "size": 1.27,
+                    "shape": "bidirectional",
+                    "justify": calculate_hierarchical_label_justify(rotation),
+                }
+            )
+            logger.debug(f"Added bus hierarchical label {ref.label}")
 
     def _add_subcircuit_sheets(self):
         """
@@ -1720,6 +1749,7 @@ class SchematicWriter:
             pin_spacing = 2.54  # 100mil spacing
             start_y = sheet_y + 2.54
 
+            pin_list = collapse_bus_pins(pin_list, child_nets)
             for i, net_name in enumerate(pin_list):
                 # Ensure pin positions are grid-aligned
                 pin_x = sheet_right  # Place pins on right edge of sheet
