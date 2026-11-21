@@ -31,7 +31,10 @@ def _connections(tmp_path: Path, nets: dict) -> dict:
 def test_unnamed_pins_use_pin_number(tmp_path: Path) -> None:
     conns = _connections(
         tmp_path,
-        {"A": {"nodes": [_node("R1", "1", "")]}, "B": {"nodes": [_node("R1", "2", "")]}},
+        {
+            "A": {"nodes": [_node("R1", "1", "")]},
+            "B": {"nodes": [_node("R1", "2", "")]},
+        },
     )
     assert conns == {"A": [("R1", "1")], "B": [("R1", "2")]}
 
