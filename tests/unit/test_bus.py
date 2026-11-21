@@ -79,3 +79,34 @@ def test_exporter_keeps_bus_for_member_net_owned_by_parent():
     sub = par().to_dict()["subcircuits"][0]
     assert sub["nets"]["D0"]["bus"] == {"name": "D", "width": 2, "index": 0}
     assert len(sub["nets"]["D0"]["nodes"]) == 1
+
+
+def test_bus_rejects_overlapping_bus_with_same_name():
+    Bus("COL", 2)
+    with pytest.raises(ValueError, match="COL0"):
+        Bus("COL", 4)
+
+
+def test_bus_rejects_same_bus_created_twice():
+    Bus("TWICE", 2)
+    with pytest.raises(ValueError, match="TWICE0"):
+        Bus("TWICE", 2)
+
+
+def test_bus_rejects_existing_plain_net_member_name():
+    Net("PLN1")
+    with pytest.raises(ValueError, match=r"PLN1.*PLN\[1\]|PLN\[1\].*PLN1"):
+        Bus("PLN", 2)
+
+
+def test_bus_collision_check_is_per_circuit():
+    @circuit(name="inner")
+    def inner():
+        Bus("SCOPE", 2)
+
+    @circuit(name="outer")
+    def outer():
+        Bus("SCOPE", 2)
+        inner()
+
+    outer()
