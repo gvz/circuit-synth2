@@ -53,7 +53,9 @@ class Bus:
 
     def __init__(self, name: str, width: int) -> None:
         if not isinstance(name, str) or not _BUS_NAME_RE.match(name):
-            raise ValueError(f"Invalid bus name {name!r}: must match [A-Za-z_][A-Za-z0-9_]*")
+            raise ValueError(
+                f"Invalid bus name {name!r}: must match [A-Za-z_][A-Za-z0-9_]*"
+            )
         if name[-1].isdigit():
             raise ValueError(f"Invalid bus name {name!r}: must not end in a digit")
         if isinstance(width, bool) or not isinstance(width, int) or width < 1:
@@ -75,7 +77,9 @@ class Bus:
 
     def __getitem__(self, i: int) -> Net:
         if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < self.width:
-            raise IndexError(f"Bus {self.name} index {i!r} out of range 0..{self.width - 1}")
+            raise IndexError(
+                f"Bus {self.name} index {i!r} out of range 0..{self.width - 1}"
+            )
         return self._nets[i]
 
     def __iter__(self) -> Iterator[Net]:
