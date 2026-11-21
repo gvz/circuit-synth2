@@ -207,6 +207,24 @@ def wide_header(n: int = 12, net_prefix: str = "vdd_io_c_1v8_"):
     return _header_with_resistors(f"Connector_Generic:Conn_01x{n:02d}", n, net_prefix)
 
 
+def wide_header_shared(n: int = 12):
+    """``wide_header(n)`` with a test point added to every fanned net.
+
+    Each ``vdd_io_c_1v8_i`` net gains pin 1 of the one-pin part ``TPi``, so it
+    has three pins and keeps the 60 mm fan cap. ``TPi`` belongs to no group.
+    """
+    nets = []
+    for i in range(1, n + 1):
+        nets.append(
+            N(f"vdd_io_c_1v8_{i}", ("J1", str(i)), (f"R{i}", "1"), (f"TP{i}", "1"))
+        )
+        nets.append(N(f"OUT_{i}", (f"R{i}", "2")))
+    symbols = {"J1": f"Connector_Generic:Conn_01x{n:02d}"}
+    symbols.update({f"R{i}": R for i in range(1, n + 1)})
+    symbols.update({f"TP{i}": "Connector:TestPoint" for i in range(1, n + 1)})
+    return build(symbols, nets)
+
+
 def wide_header_with_third_pin():
     """Wide header whose first net also lands on a second hub pin.
 

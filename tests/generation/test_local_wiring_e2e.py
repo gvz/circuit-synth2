@@ -97,8 +97,7 @@ def test_adjacent_pins_wire_what_fits(tmp_path):
 def test_wide_header_wires_the_fanned_nets(tmp_path):
     """Long net names block inline placement; the fan column must wire them.
 
-    The 60 mm wire cap leaves part of the header labelled, so the check is a
-    floor on wired nets rather than all twelve.
+    The nets are two-pin, so the 90 mm fan cap lets all twelve be wired.
     """
     proj = generate(FIXTURES["wide_header"], tmp_path / "wire", draw_wires=True)
     text = proj.root_sch.read_text()
@@ -107,7 +106,7 @@ def test_wide_header_wires_the_fanned_nets(tmp_path):
     nets = [f"VDD_IO_C_{n}" for n in range(1, 13)]
     wired = [n for n in nets if not re.search(LABEL.format(n), text)]
     assert (
-        len(wired) >= 5
+        len(wired) >= 12
     ), f"wires={text.count('(wire')} wired={len(wired)} labelled={12 - len(wired)}"
     assert text.count("(wire") >= len(wired)
 

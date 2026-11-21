@@ -21,9 +21,13 @@ from local_wiring_cases import (
     two_hub_pins_one_net,
     two_sided_header,
     wide_header,
+    wide_header_shared,
 )
 
-from circuit_synth.kicad.sch_gen.local_wiring.fanout import FAN_MAX_LENGTH
+from circuit_synth.kicad.sch_gen.local_wiring.fanout import (
+    FAN_MAX_LENGTH,
+    FAN_MAX_LENGTH_SOLE,
+)
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import (
     GRID,
     pin_outward,
@@ -38,6 +42,7 @@ from circuit_synth.kicad.sch_gen.local_wiring.layout import (
     CLEARANCE,
     GroupLayout,
     collision_rect,
+    fan_cap,
     translate,
 )
 
@@ -184,7 +189,7 @@ def _path_length(path) -> float:
     return sum(abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(path, path[1:]))
 
 
-def _assert_fan_paths_join_pins(group, lib, layout) -> None:
+def _assert_fan_paths_join_pins(group, lib, nets, layout) -> None:
     """Each fan path runs on grid, axis-aligned, from the hub pin to the satellite."""
     sats = {s.ref: s for s in group.satellites}
     for ref, path in layout.fan.items():
@@ -193,7 +198,7 @@ def _assert_fan_paths_join_pins(group, lib, layout) -> None:
         own_point = _pin_point(lib, layout, sat.ref, sat.own_pin)
         assert _same_point(path[0], hub_point), ref
         assert _same_point(path[-1], own_point), ref
-        assert _path_length(path) <= FAN_MAX_LENGTH + 1e-6, ref
+        assert _path_length(path) <= fan_cap(sat.net, nets) + 1e-6, ref
         for a, b in zip(path[:-1], path[1:]):
             assert (a[0] == pytest.approx(b[0])) != (a[1] == pytest.approx(b[1]))
             for v in (*a, *b):
@@ -201,21 +206,48 @@ def _assert_fan_paths_join_pins(group, lib, layout) -> None:
 
 
 def test_wide_header_places_every_satellite_in_a_fan():
-    group, lib, _, layout = wide_header(n=4)
+    group, lib, nets, layout = wide_header(n=4)
     assert layout.demoted == set()
     assert len(layout.fan) == 4
-    _assert_fan_paths_join_pins(group, lib, layout)
+    _assert_fan_paths_join_pins(group, lib, nets, layout)
 
 
 def test_wide_header_fan_is_capped_by_wire_length():
     # 12 satellites at a 7.62 mm slot pitch need more than FAN_MAX_LENGTH for
     # the far ones; those stay demoted and every fanned path is within the cap.
-    group, lib, _, layout = wide_header()
+    group, lib, nets, layout = wide_header()
     refs = {s.ref for s in group.satellites}
     assert layout.fan
     assert set(layout.fan) | layout.demoted == refs
     assert set(layout.placed) - {group.hub} == set(layout.fan)
-    _assert_fan_paths_join_pins(group, lib, layout)
+    _assert_fan_paths_join_pins(group, lib, nets, layout)
+
+
+def test_fan_cap_counts_sheet_pins():
+    nets = [
+        N("TWO", ("A", "1"), ("B", "1")),
+        N("THREE", ("A", "2"), ("B", "2"), ("C", "1")),
+        N("ONE", ("A", "3")),
+    ]
+    assert fan_cap("TWO", nets) == FAN_MAX_LENGTH_SOLE
+    assert fan_cap("THREE", nets) == FAN_MAX_LENGTH
+    assert fan_cap("ONE", nets) == FAN_MAX_LENGTH
+    assert fan_cap("ABSENT", nets) == FAN_MAX_LENGTH
+
+
+def test_two_pin_fan_may_exceed_sixty():
+    group, lib, nets, layout = wide_header()
+    lengths = [_path_length(p) for p in layout.fan.values()]
+    assert max(lengths) > FAN_MAX_LENGTH
+    assert max(lengths) <= FAN_MAX_LENGTH_SOLE + 1e-6
+
+
+def test_shared_net_fan_stays_at_sixty():
+    _, _, _, layout = wide_header_shared()
+    assert layout.fan
+    for ref, path in layout.fan.items():
+        assert _path_length(path) <= FAN_MAX_LENGTH + 1e-6, ref
+    assert len(layout.fan) < len(wide_header()[3].fan)
 
 
 @pytest.mark.parametrize("builder", [wide_header, two_sided_header, adjacent_pins])

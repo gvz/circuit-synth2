@@ -144,6 +144,20 @@ def collision_rect(
     return symbol_rect(lib[ref], rotation, net_map, include_properties)
 
 
+def fan_cap(net: str, nets: List[NetInfo]) -> float:
+    """Longest fan wire allowed for a satellite on ``net``.
+
+    A net with exactly two pins in ``nets`` gets ``FAN_MAX_LENGTH_SOLE``;
+    every other net gets ``FAN_MAX_LENGTH``.
+    """
+    from .fanout import FAN_MAX_LENGTH, FAN_MAX_LENGTH_SOLE
+
+    for info in nets:
+        if info.name == net:
+            return FAN_MAX_LENGTH_SOLE if len(info.pins) == 2 else FAN_MAX_LENGTH
+    return FAN_MAX_LENGTH
+
+
 def _facing_rotation(own_pin: dict, toward: Tuple[int, int]) -> Optional[int]:
     """Rotation that makes ``own_pin`` point outward along ``toward``."""
     for rot in ROTATIONS:
@@ -341,7 +355,8 @@ def layout_group(
                 ]
                 cand_rects = [rect(s.ref, rot, wired) for s, rot in cands]
                 sizes = [r.height if on_x else r.width for r in cand_rects]
-                slots = allocate_fan(points, sizes, side, edge)
+                caps = [fan_cap(s.net, nets) for s, _ in cands]
+                slots = allocate_fan(points, sizes, side, edge, caps)
                 dropped = [c for c, slot in zip(cands, slots) if slot is None]
                 if not dropped:
                     break
