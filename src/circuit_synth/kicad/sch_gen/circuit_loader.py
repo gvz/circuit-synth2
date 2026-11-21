@@ -244,6 +244,10 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
             on_board=not dnp_value,  # If DNP, exclude from board
         )
 
+        # Pins the user marked with Component.no_connect(): the writer puts
+        # a KiCad no-connect flag on each.
+        comp._cs_no_connect_pins = list(comp_dict.get("no_connect_pins", []))
+
         # Parse pins and convert to SchematicPin
         pin_list = comp_dict.get("pins", [])
         for p in pin_list:

@@ -404,6 +404,15 @@ class ComponentManager:
         )
         return True
 
+    def find_component_unit(self, reference: str, unit: int):
+        """Return the placed symbol for one unit of a multi-unit part.
+
+        Unit 0 (pins shared by all units) and unknown units fall back to
+        unit 1 / any unit.
+        """
+        comp = self._component_index.get(f"{reference}_unit{max(unit, 1)}")
+        return comp or self.find_component(reference)
+
     def find_component(self, reference: str) -> Optional[SchematicSymbol]:
         """
         Find a component by reference.

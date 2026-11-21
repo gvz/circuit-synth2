@@ -238,7 +238,13 @@ class NetlistExporter:
         net_to_pins = {}
         pin_nets: Dict[str, Any] = {}
         for comp in self.circuit._components.values():
+            # _pins can hold the same Pin under several keys (lookups by
+            # name add alias entries); export each physical pin once.
+            seen_pins = set()
             for pin_id, pin_obj in comp._pins.items():
+                if id(pin_obj) in seen_pins:
+                    continue
+                seen_pins.add(id(pin_obj))
                 net_obj = pin_obj.net
                 if net_obj is None:
                     continue
@@ -268,7 +274,11 @@ class NetlistExporter:
                 # A net owned by a parent sheet is not in this circuit's _nets;
                 # keep its metadata when it is a bus member so the bus survives.
                 inherited = pin_nets.get(net_name)
-                if inherited is not None and inherited.bus is not None:
+                # Same for power nets: their power symbol must be drawn on
+                # every sheet the net reaches, not only the owning one.
+                if inherited is not None and (
+                    inherited.bus is not None or inherited.is_power
+                ):
                     net_obj = inherited
             if net_obj:
                 # Include Net properties along with nodes

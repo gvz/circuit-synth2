@@ -106,7 +106,7 @@ from ..core.symbol_cache import get_symbol_cache
 from ..schematic.sheet_interface import globally_shared_net_names
 from .collision_manager import SHEET_MARGIN
 from .bus_labels import buses_shared_with_parent, collapse_bus_pins
-from .sheet_pins import shared_net_names
+from .sheet_pins import parent_instances, shared_net_names
 from .integrated_reference_manager import IntegratedReferenceManager
 from .local_wiring import plan as wiring_plan
 from .local_wiring.geometry import pin_position, symbol_rect
@@ -185,6 +185,27 @@ logger = logging.getLogger(__name__)
 
 # TestPoint symbol rendering constants
 TESTPOINT_RADIUS_SCALE_FACTOR = 0.6
+
+
+def _unit_symbol_data(lib_data, unit_num):
+    """Symbol data restricted to one unit's pins and graphics (plus shared unit 0).
+
+    A multi-unit symbol's library data lists every unit's pins; sizing each
+    placed unit from all of them makes every unit as large as the whole part.
+    Single-unit symbols, and data without per-element unit tags, are
+    returned unchanged.
+    """
+    pins = lib_data.get("pins") or []
+    if not any(p.get("unit", 1) not in (0, 1) for p in pins):
+        return lib_data
+
+    def keep(element):
+        return element.get("unit", unit_num) in (0, unit_num)
+
+    unit_data = dict(lib_data)
+    unit_data["pins"] = [p for p in pins if keep(p)]
+    unit_data["graphics"] = [g for g in lib_data.get("graphics") or [] if keep(g)]
+    return unit_data
 
 
 def find_pin_by_identifier(pins, identifier):
@@ -463,6 +484,7 @@ class SchematicWriter:
             f"⚡ STEP 3/8: Adding pin-level net labels for {len(self.circuit.nets)} nets..."
         )
         component_labels = self._add_pin_level_net_labels()
+        self._add_no_connect_flags()
         self._add_bus_hierarchical_labels()
         labels_time = time.perf_counter() - labels_start
         logger.info(f"✅ STEP 3/8: Net labels added in {labels_time*1000:.2f}ms")
@@ -559,6 +581,7 @@ class SchematicWriter:
 
         # Track reference mapping for net updates
         self.reference_mapping = {}
+        self._no_connect_pins_by_ref: Dict[str, List[str]] = {}
 
         for idx, comp in enumerate(direct_components):
             comp_start = time.perf_counter()
@@ -594,6 +617,9 @@ class SchematicWriter:
 
             # Track the mapping
             self.reference_mapping[original_ref] = new_ref
+            no_connect_pins = getattr(comp, "_cs_no_connect_pins", None)
+            if no_connect_pins:
+                self._no_connect_pins_by_ref[new_ref] = list(no_connect_pins)
 
             # Extract user properties from SchematicSymbol.properties
             # At this point, comp is a SchematicSymbol loaded from JSON
@@ -779,6 +805,25 @@ class SchematicWriter:
                 )
                 api_component.instances.append(instance)
 
+                # Multi-unit parts: ``api_component`` is the LAST unit added, so
+                # give every unit its own instance carrying its own unit number
+                # (otherwise KiCad merges all units' pins into unit 1).
+                _sym_def = get_symbol_cache().get_symbol(comp.lib_id)
+                _units = getattr(_sym_def, "units", 1) or 1
+                if _units > 1:
+                    for unit_no in range(1, _units + 1):
+                        unit_comp = self.component_manager.find_component_unit(
+                            new_ref, unit_no
+                        )
+                        if unit_comp is None:
+                            continue
+                        unit_comp.instances.clear()
+                        unit_comp.instances.append(
+                            SymbolInstance(
+                                path=instance_path, reference=new_ref, unit=unit_no
+                            )
+                        )
+
                 logger.debug(f"  Instance created:")
                 logger.debug(f"    - Path: {instance.path}")
                 logger.debug(f"    - Reference: {instance.reference}")
@@ -854,7 +899,17 @@ class SchematicWriter:
             print(f"  {comp.reference}: ({comp.position.x:.1f}, {comp.position.y:.1f})")
 
         # Use text-flow placement for ALL components (ignore existing positions)
-        components_needing_placement = list(self.schematic.components)
+        # One entry per placed *unit*: the component collection can hold a
+        # multi-unit part under one reference, which left units 2..n at the
+        # fixed offset they were added with, piled on top of each other.
+        components_needing_placement = list(
+            self.component_manager._component_index.values()
+        )
+        indexed = {id(c) for c in components_needing_placement}
+        indexed_refs = {c.reference for c in components_needing_placement}
+        for comp in self.schematic.components:
+            if comp.reference not in indexed_refs and id(comp) not in indexed:
+                components_needing_placement.append(comp)
 
         print(
             f"\n📊 Components to place with text-flow: {len(components_needing_placement)}"
@@ -962,7 +1017,9 @@ class SchematicWriter:
                             pin_net_map[str(pin_dict.get("number", ""))] = net_name
                     min_x, min_y, max_x, max_y = (
                         SymbolBoundingBoxCalculator.calculate_bounding_box(
-                            lib_data, include_properties=True, pin_net_map=pin_net_map
+                            _unit_symbol_data(lib_data, unit_num),
+                            include_properties=True,
+                            pin_net_map=pin_net_map,
                         )
                     )
                     width = max_x - min_x
@@ -1385,6 +1442,43 @@ class SchematicWriter:
             self._globally_shared_net_names_cache = cached
         return cached
 
+    def _add_no_connect_flags(self) -> None:
+        """Put a KiCad no-connect flag on every pin marked with Component.no_connect()."""
+        no_connects = self.schematic._data.setdefault("no_connects", [])
+        for ref, pin_numbers in self._no_connect_pins_by_ref.items():
+            comp = self.component_manager.find_component(ref)
+            if comp is None:
+                continue
+            lib_data = SymbolLibCache.get_symbol_data(comp.lib_id)
+            if not lib_data or "pins" not in lib_data:
+                logger.warning(f"No pin data for {ref}; skipping its no-connect flags")
+                continue
+            for number in pin_numbers:
+                pin_dict = find_pin_by_identifier(lib_data["pins"], number)
+                if not pin_dict:
+                    logger.warning(f"{ref}: no-connect pin {number} not found in symbol")
+                    continue
+                unit_comp = comp
+                if pin_dict.get("unit"):
+                    unit_comp = (
+                        self.component_manager.find_component_unit(
+                            ref, int(pin_dict["unit"])
+                        )
+                        or comp
+                    )
+                x, y = pin_position(
+                    unit_comp.position.x,
+                    unit_comp.position.y,
+                    unit_comp.rotation,
+                    pin_dict,
+                )
+                no_connects.append(
+                    {
+                        "uuid": str(uuid_module.uuid4()),
+                        "position": {"x": round(x, 4), "y": round(y, 4)},
+                    }
+                )
+
     def _is_net_hierarchical(self, net_obj):
         """
         Check if a net should have a hierarchical label (vs local label).
@@ -1401,50 +1495,27 @@ class SchematicWriter:
         Returns:
             bool: True if net should have hierarchical label, False for local label
         """
-        # TEMPORARY: Always use hierarchical labels for now
-        # We want all labels to be hierarchical until we're ready to differentiate
-        # between local (internal) and hierarchical (cross-circuit) nets.
-        # The logic below is correct but bypassed for now.
-        return True
+        # A label is hierarchical exactly when its net becomes a sheet pin
+        # on this sheet's symbol in a parent sheet -- the same decision the
+        # parent makes (sheet_pins.shared_net_names), so every hierarchical
+        # label has a matching sheet pin. Nets used only on this sheet, or
+        # passed down to children, get local labels (a child's sheet pin
+        # connects to a same-named local label here).
+        return net_obj.name in self._parent_sheet_pin_names()
 
-        # TODO: Enable this logic when ready to support local labels
-        # ============================================================
-        # # Check if shared with parent
-        # parent_circuit = None
-        # for circ_name, circ in self.all_subcircuits.items():
-        #     for child_info in circ.child_instances:
-        #         if child_info["sub_name"] == self.circuit.name:
-        #             parent_circuit = circ
-        #             break
-        #     if parent_circuit:
-        #         break
-        #
-        # if parent_circuit:
-        #     # Check if this Net OBJECT (not name) is used in the parent
-        #     parent_nets = parent_circuit.nets.values() if isinstance(parent_circuit.nets, dict) else parent_circuit.nets
-        #     for parent_net in parent_nets:
-        #         if parent_net is net_obj:  # Same object reference!
-        #             return True
-        #
-        #     # Fallback to name matching (for JSON-loaded circuits)
-        #     parent_net_names = {n.name for n in parent_nets}
-        #     if net_obj.name in parent_net_names:
-        #         return True
-        #
-        # # Check if used by any child circuit
-        # for child_info in self.circuit.child_instances:
-        #     child_circ = self.all_subcircuits[child_info["sub_name"]]
-        #     child_nets = child_circ.nets.values() if isinstance(child_circ.nets, dict) else child_circ.nets
-        #
-        #     for child_net in child_nets:
-        #         # Check object identity
-        #         if child_net is net_obj:
-        #             return True
-        #         # Fallback to name matching
-        #         if child_net.name == net_obj.name:
-        #             return True
-        #
-        # return False
+    def _parent_sheet_pin_names(self) -> set:
+        """Names of the nets the parent sheet(s) expose as sheet pins for this circuit."""
+        cached = getattr(self, "_parent_sheet_pin_names_cache", None)
+        if cached is None:
+            cached = set()
+            for parent, child_info in parent_instances(
+                self.circuit, self.all_subcircuits
+            ):
+                cached.update(
+                    shared_net_names(parent, child_info, self.all_subcircuits)
+                )
+            self._parent_sheet_pin_names_cache = cached
+        return cached
 
     def _add_power_symbol(
         self,
@@ -1801,6 +1872,16 @@ class SchematicWriter:
 
                 if (actual_ref, str(pin_dict.get("number"))) in wired_pins:
                     continue
+
+                # Multi-unit parts: the label belongs on the unit that owns the pin
+                pin_unit = pin_dict.get("unit")
+                if pin_unit:
+                    comp = (
+                        self.component_manager.find_component_unit(
+                            actual_ref, int(pin_unit)
+                        )
+                        or comp
+                    )
 
                 pin_angle = float(pin_dict.get("orientation", 0.0))
 

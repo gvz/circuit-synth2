@@ -155,6 +155,11 @@ class Pin:
         Raises:
             ValueError: If connecting would create an invalid pin type combination
         """
+        if getattr(self, "_no_connect", False):
+            raise ValueError(
+                f"Pin {self.num} ({self.name}) is marked no-connect and cannot "
+                f"join net {net.name!r}"
+            )
         # Check pin type compatibility if there are other pins on the net
         if net._pins:
             other_pin = next(iter(net._pins))

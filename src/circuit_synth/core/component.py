@@ -413,6 +413,42 @@ class Component(SimplifiedPinAccess):
         desc = self.value if self.value else self.symbol
         return f"{self.ref} ({desc})"
 
+    def no_connect(self, *pin_ids: Union[int, str]) -> "Component":
+        """Mark pins as intentionally unconnected.
+
+        The schematic gets a KiCad no-connect flag on each one, so ERC stops
+        reporting them as forgotten. A pin that is already on a net cannot
+        be marked, and a marked pin cannot be connected later.
+
+        Args:
+            pin_ids: Pin numbers or names (a name shared by several pins
+                marks all of them).
+
+        Returns:
+            The component, for chaining.
+        """
+        marked = self.__dict__.setdefault("_no_connect_pins", set())
+        for pin_id in pin_ids:
+            found = self[pin_id]
+            pins = found._pins if isinstance(found, PinGroup) else [found]
+            for pin in pins:
+                if pin.net is not None:
+                    raise ComponentError(
+                        f"{self.ref}: pin {pin.num} ({pin.name}) is on net "
+                        f"{pin.net.name!r} and cannot be marked no-connect"
+                    )
+                marked.add(str(pin.num))
+                pin._no_connect = True
+        return self
+
+    @property
+    def no_connect_pins(self) -> List[str]:
+        """Pin numbers marked with :meth:`no_connect`, sorted."""
+        return sorted(
+            self.__dict__.get("_no_connect_pins", ()),
+            key=lambda n: (not n.isdigit(), int(n) if n.isdigit() else 0, n),
+        )
+
     def to_dict(self) -> Dict[str, Any]:
         # Prepare properties dict, including those stored in _extra_fields
         properties = {}
@@ -436,6 +472,8 @@ class Component(SimplifiedPinAccess):
             ),  # Keep original for now if needed elsewhere
             "pins": [],
         }
+        if self.no_connect_pins:
+            data["no_connect_pins"] = self.no_connect_pins
 
         # Add all extra fields to the top level for easy access
         for key, value in self._extra_fields.items():

@@ -54,6 +54,16 @@ def shared_net_names(
     ]
     pin_list = sheet_interface.shared_net_names(child_circ, parent, siblings)
 
+    # Power nets are drawn with power symbols, which KiCad connects
+    # globally by name: they must not also become sheet pins.
+    power_names = {
+        net.name
+        for circ in [child_circ, parent, *siblings]
+        for net in (circ.nets.values() if isinstance(circ.nets, dict) else circ.nets)
+        if getattr(net, "is_power", False)
+    }
+    pin_list = [name for name in pin_list if name not in power_names]
+
     # Parameters of child instances that contain only other subcircuits do not
     # show up as nets, so extract them from the instance connections.
     # NOTE: child_info is a dict, so this hasattr() check is False in practice;
