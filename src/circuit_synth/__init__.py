@@ -93,6 +93,8 @@ from .ai_integration.plugins import AIDesignBridge
 # Exception imports
 # Core imports
 from .core import (
+    Bus,
+    BusRef,
     Circuit,
     CircuitSynthError,
     Component,
@@ -174,6 +176,8 @@ __all__ = [
     "Circuit",
     "Component",
     "Net",
+    "Bus",
+    "BusRef",
     "Pin",
     "circuit",
     # Component replacement
