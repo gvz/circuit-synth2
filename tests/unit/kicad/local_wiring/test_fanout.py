@@ -6,6 +6,8 @@ from typing import List, Optional, Sequence, Tuple
 import pytest
 
 from circuit_synth.kicad.sch_gen.local_wiring.fanout import (
+    FAN_MAX_LENGTH,
+    FAN_MAX_LENGTH_SOLE,
     FanSlot,
     _lane_depths,
     allocate_fan,
@@ -19,7 +21,9 @@ EDGE_GAP = 20.0
 
 
 def _scenario(
-    outward: Tuple[int, int], rows: List[float], max_length: Optional[float] = None
+    outward: Tuple[int, int],
+    rows: List[float],
+    max_lengths: Optional[Sequence[float]] = None,
 ) -> Tuple[List[Point], float, List[Optional[FanSlot]]]:
     """Build hub points for ``outward`` (rows along the cross axis) and allocate."""
     base = 101.6
@@ -31,7 +35,7 @@ def _scenario(
     edge = base + s * EDGE_GAP
     # 12 adjacent candidates displace the last by ~56 mm, so the default
     # 60 mm cap would legitimately reject it; lift the cap unless asked.
-    kwargs = {"max_length": 500.0 if max_length is None else max_length}
+    kwargs = {"max_lengths": [500.0] * len(pts) if max_lengths is None else max_lengths}
     slots = allocate_fan(pts, [SIZE] * len(pts), outward, edge, **kwargs)
     return pts, edge, slots
 
@@ -110,7 +114,7 @@ def test_later_candidates_get_inner_lanes(outward):
 
 def test_over_length_candidate_is_none():
     _, _, full = _scenario((1, 0), ROWS_12)
-    _, _, cut = _scenario((1, 0), ROWS_12, max_length=25.0)
+    _, _, cut = _scenario((1, 0), ROWS_12, max_lengths=[25.0] * len(ROWS_12))
     assert cut[-1] is None
     assert any(s is None for s in cut)
     kept = [s for s in cut if s is not None]
@@ -119,6 +123,74 @@ def test_over_length_candidate_is_none():
     for a, b in zip(full[:n], cut[:n]):
         assert b is not None
         assert a.pin_point[1] == b.pin_point[1]
+
+
+def _path_len(slot: FanSlot) -> float:
+    return sum(
+        abs(b[0] - a[0]) + abs(b[1] - a[1])
+        for a, b in zip(slot.path[:-1], slot.path[1:])
+    )
+
+
+def _raw(outward, rows):
+    """Hub points, sizes and edge for ``rows``, as ``_scenario`` builds them."""
+    base = 101.6
+    pts = [(base, snap(r)) if outward[0] else (snap(r), base) for r in rows]
+    return pts, [SIZE] * len(pts), base + (outward[0] + outward[1]) * EDGE_GAP
+
+
+def test_sole_cap_constant():
+    assert FAN_MAX_LENGTH_SOLE == 90.0
+
+
+@pytest.mark.parametrize("outward", OUTWARDS)
+def test_default_caps_equal_explicit_sixty(outward):
+    pts, sizes, edge = _raw(outward, ROWS_12)
+    default = allocate_fan(pts, sizes, outward, edge)
+    explicit = allocate_fan(
+        pts, sizes, outward, edge, max_lengths=[FAN_MAX_LENGTH] * len(pts)
+    )
+    assert default == explicit
+
+
+def test_own_cap_keeps_a_longer_candidate():
+    # Dropping other over-cap candidates shortens the last one's path, so the
+    # shared cap is 60 mm and the last candidate must still exceed 40 mm.
+    n = len(ROWS_12)
+    k = n - 1
+    _, _, base = _scenario((1, 0), ROWS_12, max_lengths=[60.0] * n)
+    assert base[k] is None
+    caps = [60.0] * n
+    caps[k] = 500.0
+    _, _, slots = _scenario((1, 0), ROWS_12, max_lengths=caps)
+    assert slots[k] is not None
+    assert _path_len(slots[k]) > 40.0
+    for i, s in enumerate(slots):
+        if i != k and s is not None:
+            assert _path_len(s) <= 60.0 + 1e-6
+
+
+def test_drop_loop_uses_own_cap():
+    rows = [50.8, 50.8 + 2.54]
+    pts, sizes, edge = _raw((1, 0), rows)
+    full = allocate_fan(pts, sizes, (1, 0), edge, max_lengths=[1e9, 1e9])
+    assert full[0] is not None and full[1] is not None
+    lengths = [_path_len(s) for s in full]
+    long_i = lengths.index(max(lengths))
+    short_i = 1 - long_i
+    assert lengths[long_i] > lengths[short_i]
+    caps = [0.0, 0.0]
+    caps[long_i] = lengths[long_i] + 1
+    caps[short_i] = lengths[short_i] - 1
+    slots = allocate_fan(pts, sizes, (1, 0), edge, max_lengths=caps)
+    assert slots[long_i] is not None
+    assert slots[short_i] is None
+
+
+def test_wrong_cap_count_raises():
+    pts, sizes, edge = _raw((1, 0), [50.8, 53.34])
+    with pytest.raises(ValueError, match="1.*2"):
+        allocate_fan(pts, sizes, (1, 0), edge, max_lengths=[60.0])
 
 
 @pytest.mark.parametrize("outward", OUTWARDS)
@@ -185,7 +257,11 @@ def test_shared_lanes_never_touch() -> None:
             pos += rng.choice([2, 2, 2, 3, 4, 8, 20, 40])
             units.add(pos)
         rows = [50.8 + 1.27 * u for u in sorted(units)]
-        _, _, slots = _scenario(outward, rows, max_length=500.0)
+        caps = [rng.choice([60.0, 90.0, 500.0]) for _ in rows]
+        _, _, slots = _scenario(outward, rows, max_lengths=caps)
+        for slot, cap in zip(slots, caps):
+            if slot is not None:
+                assert _path_len(slot) <= cap + 1e-6
         kept = [s for s in slots if s is not None]
         for i in range(len(kept)):
             for j in range(i + 1, len(kept)):

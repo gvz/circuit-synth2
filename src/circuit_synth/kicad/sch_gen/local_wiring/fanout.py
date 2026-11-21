@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 LANE_PITCH: float = 2.54
 FAN_MAX_LENGTH: float = 60.0
+FAN_MAX_LENGTH_SOLE: float = 90.0
 
 
 @dataclass(frozen=True)
@@ -76,11 +77,12 @@ def _build(
     sizes: Sequence[float],
     outward: Tuple[int, int],
     edge: float,
-    max_length: float,
+    max_lengths: Sequence[float],
 ) -> Tuple[dict, Optional[int]]:
     """Allocate for the candidates in ``order``.
 
-    Returns the slots and the index of the longest over-length candidate, if any.
+    ``max_lengths[i]`` caps the path of ``hub_points[i]``. Returns the slots and
+    the index of the longest path among candidates over their own cap, if any.
     """
     on_x = outward[0] != 0
     sign = outward[0] if on_x else outward[1]
@@ -121,7 +123,7 @@ def _build(
         length = sum(
             abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(path[:-1], path[1:])
         )
-        if length > max_length + 1e-6 and (worst is None or length >= worst[0]):
+        if length > max_lengths[i] + 1e-6 and (worst is None or length >= worst[0]):
             worst = (length, i)
         result[i] = FanSlot(pin_point=path[-1], path=path)
     return result, (worst[1] if worst else None)
@@ -132,7 +134,7 @@ def allocate_fan(
     sizes: Sequence[float],
     outward: Tuple[int, int],
     edge: float,
-    max_length: float = FAN_MAX_LENGTH,
+    max_lengths: Optional[Sequence[float]] = None,
 ) -> List[Optional[FanSlot]]:
     """Assign slots and lanes to candidates on one hub side.
 
@@ -141,19 +143,31 @@ def allocate_fan(
         sizes: Per-candidate satellite rectangle extent along the cross axis.
         outward: Unit direction pointing away from the hub (one axis nonzero).
         edge: Coordinate, on the outward axis, of the side's free edge.
-        max_length: Longest permitted path; longer candidates get no slot.
+        max_lengths: Per-candidate longest permitted path, parallel to
+            ``hub_points``; a longer candidate gets no slot. ``None`` applies
+            ``FAN_MAX_LENGTH`` to every candidate.
 
     Returns:
         One entry per ``hub_points`` item, in the same order; ``None`` means
         the candidate has no slot.
+
+    Raises:
+        ValueError: ``max_lengths`` length differs from ``hub_points``.
     """
+    if max_lengths is None:
+        max_lengths = [FAN_MAX_LENGTH] * len(hub_points)
+    elif len(max_lengths) != len(hub_points):
+        raise ValueError(
+            f"max_lengths has {len(max_lengths)} entries "
+            f"for {len(hub_points)} hub points"
+        )
     on_x = outward[0] != 0
     order = sorted(
         range(len(hub_points)), key=lambda i: hub_points[i][1 if on_x else 0]
     )
     out: List[Optional[FanSlot]] = [None] * len(hub_points)
     while order:
-        slots, longest = _build(order, hub_points, sizes, outward, edge, max_length)
+        slots, longest = _build(order, hub_points, sizes, outward, edge, max_lengths)
         if longest is None:
             for i, slot in slots.items():
                 out[i] = slot
