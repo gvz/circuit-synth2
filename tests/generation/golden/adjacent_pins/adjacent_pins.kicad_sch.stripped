@@ -367,7 +367,7 @@
 	)
 	(symbol
 		(lib_id "Connector_Generic:Conn_01x04")
-		(at 132.08 27.94 0)
+		(at 137.16 27.94 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -376,7 +376,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "J1"
-			(at 132.08 33.02 0.0000)
+			(at 135.89 22.86 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -385,7 +385,7 @@
 			)
 		)
 		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"
-			(at 132.08 27.94 0.0000)
+			(at 137.16 27.94 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -394,7 +394,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 134.62 33.0199 0)
+			(at 139.7 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -403,7 +403,7 @@
 			)
 		)
 		(property "project_name" "adjacent_pins"
-			(at 134.62 33.0199 0)
+			(at 139.7 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -412,7 +412,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 134.62 33.0199 0)
+			(at 139.7 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -443,7 +443,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 30.48 40.64 0)
+		(at 30.48 43.18 90)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -452,25 +452,23 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R1"
-			(at 32.512 40.64 90)
+			(at 30.48 40.64 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "10k"
-			(at 30.48 40.64 90)
+			(at 30.48 45.72 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 28.702 40.64 90)
+			(at 28.702 43.18 90)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -479,7 +477,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 33.02 45.7199 0)
+			(at 33.02 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -488,7 +486,7 @@
 			)
 		)
 		(property "project_name" "adjacent_pins"
-			(at 33.02 45.7199 0)
+			(at 33.02 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -497,7 +495,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 33.02 45.7199 0)
+			(at 33.02 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -522,7 +520,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 55.88 40.64 0)
+		(at 55.88 43.18 90)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -531,25 +529,23 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R2"
-			(at 57.912 40.64 90)
+			(at 55.88 40.64 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "10k"
-			(at 55.88 40.64 90)
+			(at 55.88 45.72 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 54.102 40.64 90)
+			(at 54.102 43.18 90)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -558,7 +554,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 58.42 45.7199 0)
+			(at 58.42 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -567,7 +563,7 @@
 			)
 		)
 		(property "project_name" "adjacent_pins"
-			(at 58.42 45.7199 0)
+			(at 58.42 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -576,7 +572,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 58.42 45.7199 0)
+			(at 58.42 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -601,7 +597,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 78.74 40.64 0)
+		(at 78.74 43.18 90)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -610,25 +606,23 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R3"
-			(at 80.772 40.64 90)
+			(at 78.74 40.64 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "10k"
-			(at 78.74 40.64 90)
+			(at 78.74 45.72 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 76.962 40.64 90)
+			(at 76.962 43.18 90)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -637,7 +631,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 81.28 45.7199 0)
+			(at 81.28 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -646,7 +640,7 @@
 			)
 		)
 		(property "project_name" "adjacent_pins"
-			(at 81.28 45.7199 0)
+			(at 81.28 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -655,7 +649,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 81.28 45.7199 0)
+			(at 81.28 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -680,7 +674,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 104.14 40.64 0)
+		(at 104.14 43.18 90)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -689,25 +683,23 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R4"
-			(at 106.172 40.64 90)
+			(at 104.14 40.64 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "10k"
-			(at 104.14 40.64 90)
+			(at 104.14 45.72 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 102.362 40.64 90)
+			(at 102.362 43.18 90)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -716,7 +708,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 106.68 45.7199 0)
+			(at 106.68 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -725,7 +717,7 @@
 			)
 		)
 		(property "project_name" "adjacent_pins"
-			(at 106.68 45.7199 0)
+			(at 106.68 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -734,7 +726,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 106.68 45.7199 0)
+			(at 106.68 48.2599 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -757,135 +749,123 @@
 			)
 		)
 	)
-	(hierarchical_label "SIG_1"
-		(shape input)
-		(at 127 25.4 180)
+	(label "SIG_1"
+		(at 132.08 25.4 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_1"
-		(shape input)
-		(at 30.48 36.83 90)
+	(label "SIG_1"
+		(at 26.67 43.18 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_2"
-		(shape input)
-		(at 127 27.94 180)
+	(label "SIG_2"
+		(at 132.08 27.94 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_2"
-		(shape input)
-		(at 55.88 36.83 90)
+	(label "SIG_2"
+		(at 52.07 43.18 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_3"
-		(shape input)
-		(at 127 30.48 180)
+	(label "SIG_3"
+		(at 132.08 30.48 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_3"
-		(shape input)
-		(at 78.74 36.83 90)
+	(label "SIG_3"
+		(at 74.93 43.18 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_4"
-		(shape input)
-		(at 127 33.02 180)
+	(label "SIG_4"
+		(at 132.08 33.02 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "SIG_4"
-		(shape input)
-		(at 104.14 36.83 90)
+	(label "SIG_4"
+		(at 100.33 43.18 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "OUT_1"
-		(shape input)
-		(at 30.48 44.45 270)
+	(label "OUT_1"
+		(at 34.29 43.18 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "OUT_2"
-		(shape input)
-		(at 55.88 44.45 270)
+	(label "OUT_2"
+		(at 59.69 43.18 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "OUT_3"
-		(shape input)
-		(at 78.74 44.45 270)
+	(label "OUT_3"
+		(at 82.55 43.18 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "OUT_4"
-		(shape input)
-		(at 104.14 44.45 270)
+	(label "OUT_4"
+		(at 107.95 43.18 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)

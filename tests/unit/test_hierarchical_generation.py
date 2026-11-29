@@ -295,7 +295,8 @@ def count_symbol_instances(content: str) -> int:
     """
     Count symbol instances in KiCad schematic content.
 
-    Excludes symbol definitions in lib_symbols section.
+    Excludes symbol definitions in lib_symbols section and power symbols
+    (power:GND etc., drawn on every sheet a power net reaches).
     Only counts actual component instances.
     """
     lines = content.split('\n')
@@ -303,7 +304,7 @@ def count_symbol_instances(content: str) -> int:
     instance_count = 0
     depth = 0
 
-    for line in lines:
+    for i, line in enumerate(lines):
         stripped = line.strip()
 
         # Track when we enter lib_symbols section
@@ -313,7 +314,9 @@ def count_symbol_instances(content: str) -> int:
 
         # Count opening symbol tags outside lib_symbols
         if '(symbol' in line and not in_lib_symbols:
-            instance_count += 1
+            following = lines[i + 1] if i + 1 < len(lines) else ""
+            if 'lib_id "power:' not in line + following:
+                instance_count += 1
 
         # Track when we exit lib_symbols (when we hit closing paren at same depth)
         if in_lib_symbols and stripped == ')' and line.count('\t') == depth:

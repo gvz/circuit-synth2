@@ -323,7 +323,7 @@
 	)
 	(symbol
 		(lib_id "Regulator_Linear:LM317_TO-220")
-		(at 38.1 30.48 0)
+		(at 38.1 25.4 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -332,7 +332,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "U1"
-			(at 34.29 33.655 0.0000)
+			(at 33.02 22.225 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -341,7 +341,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_THT:TO-220-3_Vertical"
-			(at 38.1 36.83 0.0000)
+			(at 38.1 31.75 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -350,7 +350,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 40.64 35.5599 0)
+			(at 40.64 30.4799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -359,7 +359,7 @@
 			)
 		)
 		(property "project_name" "bridge_across_hub"
-			(at 40.64 35.5599 0)
+			(at 40.64 30.4799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -368,7 +368,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 40.64 35.5599 0)
+			(at 40.64 30.4799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -396,7 +396,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 71.12 35.56 0)
+		(at 71.12 38.1 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -405,7 +405,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "C1"
-			(at 71.755 38.1 0.0000)
+			(at 74.295 36.83 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -414,7 +414,7 @@
 			)
 		)
 		(property "Value" "100nF"
-			(at 71.755 33.02 0.0000)
+			(at 74.295 39.37 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -423,7 +423,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 72.0852 31.75 0.0000)
+			(at 72.0852 34.29 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -432,7 +432,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 73.66 40.6399 0)
+			(at 73.66 43.1799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -441,7 +441,7 @@
 			)
 		)
 		(property "project_name" "bridge_across_hub"
-			(at 73.66 40.6399 0)
+			(at 73.66 43.1799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -450,7 +450,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 73.66 40.6399 0)
+			(at 73.66 43.1799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -473,69 +473,43 @@
 			)
 		)
 	)
-	(hierarchical_label "ADJ"
-		(shape input)
-		(at 38.1 38.1 270)
+	(label "ADJ"
+		(at 38.1 33.02 270)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "ADJ"
-		(shape input)
-		(at 38.1 38.1 270)
+	(label "ADJ"
+		(at 71.12 41.91 270)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "ADJ"
-		(shape input)
-		(at 71.12 39.37 270)
+	(label "VOUT"
+		(at 45.72 25.4 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "VOUT"
-		(shape input)
-		(at 45.72 30.48 0.0000)
+	(label "VOUT"
+		(at 71.12 34.29 90)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
-		)
-		(uuid X)
-	)
-	(hierarchical_label "VOUT"
-		(shape input)
-		(at 45.72 30.48 0.0000)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
-		)
-		(uuid X)
-	)
-	(hierarchical_label "VOUT"
-		(shape input)
-		(at 71.12 31.75 90)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)

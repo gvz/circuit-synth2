@@ -31,5 +31,6 @@ def test_bus_member_pin_labels_are_local(tmp_path: Path) -> None:
     data = writer.schematic._data
     local = sorted(lbl["text"] for lbl in data.get("labels", []))
     hier = sorted(lbl["text"] for lbl in data.get("hierarchical_labels", []))
-    assert local == ["D0", "D1"]
-    assert hier == ["GND_T", "GND_T"]
+    # Single-sheet design: no parent, so no net gets a hierarchical label.
+    assert local == ["D0", "D1", "GND_T", "GND_T"]
+    assert hier == []

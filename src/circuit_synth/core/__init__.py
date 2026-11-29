@@ -17,6 +17,13 @@ from .dependency_injection import (
     IDependencyContainer,
     ServiceLocator,
 )
+from .differential_pair import (
+    DifferentialBus,
+    DifferentialPair,
+    is_differential_pair_net_name,
+    validate_differential_pair_name,
+    validate_differential_pair_nets,
+)
 from .exception import CircuitSynthError, ComponentError, ValidationError
 from .net import Net
 from .pin import Pin
@@ -27,6 +34,11 @@ __all__ = [
     "Net",
     "Bus",
     "BusRef",
+    "DifferentialPair",
+    "DifferentialBus",
+    "is_differential_pair_net_name",
+    "validate_differential_pair_name",
+    "validate_differential_pair_nets",
     "Pin",
     "circuit",
     "ComponentError",

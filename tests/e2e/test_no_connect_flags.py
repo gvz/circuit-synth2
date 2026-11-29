@@ -36,18 +36,19 @@ def _unconnected_pins(erc_json: Path) -> set:
     return found
 
 
-def test_no_connect_flags_silence_erc_only_for_marked_pins(tmp_path, monkeypatch):
+def test_no_connect_flags_silence_erc_only_for_marked_pins(
+    tmp_path, monkeypatch, private_symbol_library
+):
     if shutil.which("kicad-cli") is None:
         pytest.skip("kicad-cli not available")
     monkeypatch.chdir(tmp_path)
-    libdir = tmp_path / "syms"
-    libdir.mkdir()
-    (libdir / "Dual.kicad_sym").write_text(TWO_UNIT_LIB)
-    monkeypatch.setenv("KICAD_SYMBOL_DIR", str(libdir))
+    private_symbol_library("Dual", TWO_UNIT_LIB)
 
     @circuit(name="nc")
     def nc():
-        u = Component(symbol="Dual:DUAL", ref="U1", footprint="Resistor_SMD:R_0603_1608Metric")
+        u = Component(
+            symbol="Dual:DUAL", ref="U1", footprint="Resistor_SMD:R_0603_1608Metric"
+        )
         u[1] += Net("A_I")
         u[2] += Net("A_O")
         u.no_connect(4)  # unit 2 pin; pin 3 deliberately left floating
@@ -60,8 +61,17 @@ def test_no_connect_flags_silence_erc_only_for_marked_pins(tmp_path, monkeypatch
     assert sch.read_text().count("(no_connect") == 1
     erc = tmp_path / "erc.json"
     subprocess.run(
-        ["kicad-cli", "sch", "erc", "--format", "json", "--severity-error",
-         "--output", str(erc), str(sch)],
+        [
+            "kicad-cli",
+            "sch",
+            "erc",
+            "--format",
+            "json",
+            "--severity-error",
+            "--output",
+            str(erc),
+            str(sch),
+        ],
         capture_output=True,
     )
     unconnected = _unconnected_pins(erc)

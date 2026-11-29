@@ -75,7 +75,9 @@ class TextFlowPlacer:
         self.spacing = spacing
 
     def place_components(
-        self, component_bboxes: List[Tuple[str, float, float]]
+        self,
+        component_bboxes: List[Tuple[str, float, float]],
+        preserve_order: bool = False,
     ) -> Tuple[List[Tuple[str, float, float]], str]:
         """
         Place components using text-flow algorithm.
@@ -84,6 +86,8 @@ class TextFlowPlacer:
 
         Args:
             component_bboxes: List of (ref, width, height) tuples
+            preserve_order: If True, keep caller-provided ordering instead of
+                re-sorting by descending area.
 
         Returns:
             Tuple of (placements, selected_sheet_size)
@@ -105,7 +109,9 @@ class TextFlowPlacer:
                 f"  Usable area: ({sheet.min_x}, {sheet.min_y}) to ({sheet.max_x}, {sheet.max_y})"
             )
 
-            placements, success = self._try_place_on_sheet(component_bboxes, sheet)
+            placements, success = self._try_place_on_sheet(
+                component_bboxes, sheet, preserve_order=preserve_order
+            )
 
             if success:
                 print(f"✅ All components fit on {sheet.name}!")
@@ -122,7 +128,10 @@ class TextFlowPlacer:
         )
 
     def _try_place_on_sheet(
-        self, component_bboxes: List[Tuple[str, float, float]], sheet: SheetDef
+        self,
+        component_bboxes: List[Tuple[str, float, float]],
+        sheet: SheetDef,
+        preserve_order: bool = False,
     ) -> Tuple[List[Tuple[str, float, float]], bool]:
         """
         Try to place components on given sheet size.
@@ -130,6 +139,7 @@ class TextFlowPlacer:
         Args:
             component_bboxes: List of (ref, width, height)
             sheet: Sheet definition
+            preserve_order: If True, iterate component_bboxes as given.
 
         Returns:
             Tuple of (placements, success)
@@ -138,15 +148,18 @@ class TextFlowPlacer:
         """
         placements = []
 
-        # Sort components by area (largest first), then by width
-        # This ensures better space utilization
-        sorted_bboxes = sorted(
-            component_bboxes,
-            key=lambda x: (x[1] * x[2], x[1]),  # (area, width)
-            reverse=True,
-        )
+        if preserve_order:
+            sorted_bboxes = list(component_bboxes)
+        else:
+            # Sort components by area (largest first), then by width
+            # This ensures better space utilization
+            sorted_bboxes = sorted(
+                component_bboxes,
+                key=lambda x: (x[1] * x[2], x[1]),  # (area, width)
+                reverse=True,
+            )
 
-        print(f"  Sorted components (largest first):")
+        print(f"  Sorted components ({'caller order' if preserve_order else 'largest first'}):")
         for i, (ref, width, height) in enumerate(sorted_bboxes[:5]):
             print(
                 f"    [{i+1}] {ref}: {width:.1f}×{height:.1f}mm (area={width*height:.1f}mm²)"
@@ -203,7 +216,9 @@ class TextFlowPlacer:
 
 
 def place_with_text_flow(
-    component_bboxes: List[Tuple[str, float, float]], spacing: float = 2.54
+    component_bboxes: List[Tuple[str, float, float]],
+    spacing: float = 2.54,
+    preserve_order: bool = False,
 ) -> Tuple[List[Tuple[str, float, float]], str]:
     """
     Convenience function for text-flow placement.
@@ -211,10 +226,12 @@ def place_with_text_flow(
     Args:
         component_bboxes: List of (ref, width, height) tuples
         spacing: Spacing in mm (default 2.54mm = 100mil)
+        preserve_order: If True, keep caller-provided ordering instead of
+            re-sorting by descending area.
 
     Returns:
         Tuple of (placements, sheet_size)
         where placements = [(ref, center_x, center_y), ...]
     """
     placer = TextFlowPlacer(spacing=spacing)
-    return placer.place_components(component_bboxes)
+    return placer.place_components(component_bboxes, preserve_order=preserve_order)

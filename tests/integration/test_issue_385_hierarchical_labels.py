@@ -91,27 +91,29 @@ class TestIssue385HierarchicalLabels:
         # Read schematic content
         sch_content = schematic_file.read_text()
 
-        # Verify hierarchical_label elements exist for each net
+        # Verify a label exists on each connected pin. A single-sheet design
+        # has no parent sheet, so the labels are local (label), not
+        # hierarchical_label.
         # Each net should have labels on all connected pins
 
         # VIN_IN should appear once (R1 pin 1)
-        vin_in_labels = sch_content.count('hierarchical_label "VIN_IN"')
+        vin_in_labels = sch_content.count('(label "VIN_IN"')
         assert vin_in_labels >= 1, (
-            f"Expected at least 1 hierarchical label for VIN_IN, found {vin_in_labels}. "
+            f"Expected at least 1 label for VIN_IN, found {vin_in_labels}. "
             f"This indicates Issue #385 is not fixed: net loader not reading 'nodes' key from JSON."
         )
 
         # VOUT_DIV should appear twice (R1 pin 2 and R2 pin 1)
-        vout_div_labels = sch_content.count('hierarchical_label "VOUT_DIV"')
+        vout_div_labels = sch_content.count('(label "VOUT_DIV"')
         assert vout_div_labels >= 2, (
-            f"Expected at least 2 hierarchical labels for VOUT_DIV, found {vout_div_labels}. "
+            f"Expected at least 2 labels for VOUT_DIV, found {vout_div_labels}. "
             f"This indicates Issue #385 is not fixed: net loader not reading 'nodes' key from JSON."
         )
 
         # GND_REF should appear once (R2 pin 2)
-        gnd_ref_labels = sch_content.count('hierarchical_label "GND_REF"')
+        gnd_ref_labels = sch_content.count('(label "GND_REF"')
         assert gnd_ref_labels >= 1, (
-            f"Expected at least 1 hierarchical label for GND_REF, found {gnd_ref_labels}. "
+            f"Expected at least 1 label for GND_REF, found {gnd_ref_labels}. "
             f"This indicates Issue #385 is not fixed: net loader not reading 'nodes' key from JSON."
         )
 
@@ -170,10 +172,10 @@ class TestIssue385HierarchicalLabels:
         # Read schematic content
         sch_content = schematic_file.read_text()
 
-        # Verify hierarchical labels exist for NET1
-        net1_labels = sch_content.count('hierarchical_label "NET1"')
+        # Verify labels exist for NET1 (local: single-sheet design)
+        net1_labels = sch_content.count('(label "NET1"')
         assert net1_labels >= 2, (
-            f"Expected at least 2 NET1 hierarchical labels (one per connected pin), "
+            f"Expected at least 2 NET1 labels (one per connected pin), "
             f"found {net1_labels}. "
             f"This indicates Issue #385 is not fixed: net.connections API is wrong."
         )

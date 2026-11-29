@@ -421,7 +421,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 78.74 30.48 0)
+		(at 78.74 33.02 90)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -430,25 +430,23 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R1"
-			(at 80.772 30.48 90)
+			(at 78.74 30.48 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "10k"
-			(at 78.74 30.48 90)
+			(at 78.74 35.56 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 76.962 30.48 90)
+			(at 76.962 33.02 90)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -457,7 +455,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 81.28 35.5599 0)
+			(at 81.28 38.0999 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -466,7 +464,7 @@
 			)
 		)
 		(property "project_name" "no_hub"
-			(at 81.28 35.5599 0)
+			(at 81.28 38.0999 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -475,7 +473,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 81.28 35.5599 0)
+			(at 81.28 38.0999 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -509,7 +507,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R2"
-			(at 32.512 33.02 90)
+			(at 32.385 31.75 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -518,7 +516,7 @@
 			)
 		)
 		(property "Value" "10k"
-			(at 30.48 33.02 90)
+			(at 32.385 34.29 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -588,7 +586,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "C1"
-			(at 56.515 33.02 0.0000)
+			(at 59.055 29.21 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -597,7 +595,7 @@
 			)
 		)
 		(property "Value" "100nF"
-			(at 56.515 27.94 0.0000)
+			(at 59.055 31.75 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -677,7 +675,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 30.48 41.910000000000004 0)
+			(at 30.48 40.64 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -726,7 +724,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 55.88 39.37 0)
+			(at 55.88 38.1 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -754,47 +752,43 @@
 			)
 		)
 	)
-	(hierarchical_label "A"
-		(shape input)
-		(at 78.74 26.67 90)
+	(label "A"
+		(at 74.93 33.02 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "A"
-		(shape input)
+	(label "A"
 		(at 55.88 26.67 90)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "B"
-		(shape input)
-		(at 78.74 34.29 270)
+	(label "B"
+		(at 82.55 33.02 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "B"
-		(shape input)
+	(label "B"
 		(at 30.48 29.21 90)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)

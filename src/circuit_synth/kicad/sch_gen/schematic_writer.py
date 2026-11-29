@@ -527,6 +527,16 @@ class SchematicWriter:
         # Add text annotations (TextBox, TextProperty, etc.)
         self._add_annotations()
 
+        # Polish frame margins and collision-free Reference/Value/power text placement
+        from .layout_polish import polish_schematic_layout
+
+        self.paper_size = polish_schematic_layout(
+            self.schematic,
+            self.paper_size,
+            getattr(self, "_power_symbols_to_fix", None),
+            allow_wire_extensions=self.draw_wires,
+        )
+
         # Populate lib_symbols from the symbol cache
         lib_start = time.perf_counter()
         logger.info("⚡ STEP 7/8: Populating symbol library definitions...")
@@ -855,6 +865,174 @@ class SchematicWriter:
 
                 net.connections = updated_connections
 
+    def _order_placement_items_by_connectivity(
+        self,
+        component_bboxes: List[Tuple[str, float, float]],
+        placement_key_map: Dict[str, object],
+    ) -> Optional[List[Tuple[str, float, float]]]:
+        """Order text-flow placement items by directed signal flow and shared nets.
+
+        Places signal sources left of their sinks (respecting ``output``/``power_out``
+        -> ``input``/``power_in`` pin directionality) and keeps strongly connected
+        groups adjacent so inter-group links stay short and directly routable.
+        Returns ``None`` if no cross-item non-power connectivity exists.
+        """
+        from collections import defaultdict
+        from ..kicad_symbol_cache import SymbolLibCache
+
+        item_map: Dict[str, Tuple[str, float, float]] = {
+            k: (k, w, h) for k, w, h in component_bboxes
+        }
+        if len(item_map) < 2:
+            return None
+
+        # Map each component reference to its placement key
+        ref_to_key: Dict[str, str] = {}
+        for pg in getattr(self, "_wiring_planned", []) or []:
+            if pg.key in item_map:
+                for ref in pg.layout.placed:
+                    ref_to_key[ref] = pg.key
+        for pkey, comp in placement_key_map.items():
+            if pkey in item_map:
+                ref_to_key[comp.reference] = pkey
+
+        comp_by_ref = {c.reference: c for c in self.schematic.components}
+        power_net_names = {
+            n.name for n in (getattr(self, "_wiring_nets", []) or []) if n.is_power
+        }
+
+        def _is_ground_name(name: str) -> bool:
+            low = (name or "").strip().lower()
+            return low in ("gnd", "vss", "agnd", "dgnd", "pgnd", "earth", "com", "0v") or low.startswith(
+                ("gnd_", "vss_", "agnd_", "dgnd_", "pgnd_")
+            )
+
+        # Child sheet non-power net memberships
+        sheet_nets: Dict[str, set] = {}
+        if hasattr(self.circuit, "child_instances") and self.circuit.child_instances:
+            for child in self.circuit.child_instances:
+                sk = child.get("placement_ref")
+                sub_circ = self.all_subcircuits.get(child["sub_name"])
+                if sk in item_map and sub_circ is not None:
+                    sub_nets = (
+                        sub_circ.nets.values()
+                        if isinstance(sub_circ.nets, dict)
+                        else sub_circ.nets
+                    )
+                    sheet_nets[sk] = {
+                        n.name
+                        for n in sub_nets
+                        if n.name not in power_net_names and not _is_ground_name(n.name)
+                    }
+
+        shared: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        dir_w: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+
+        circuit_nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        for net in circuit_nets:
+            if (
+                net.name in power_net_names
+                or getattr(net, "is_power", False)
+                or _is_ground_name(net.name)
+            ):
+                continue
+            touching: set = set()
+            sources: set = set()
+            sinks: set = set()
+            for comp_ref, pin_id in net.connections:
+                k = ref_to_key.get(comp_ref)
+                if k is None:
+                    continue
+                touching.add(k)
+                comp = comp_by_ref.get(comp_ref)
+                if comp is None:
+                    continue
+                lib_data = SymbolLibCache.get_symbol_data(comp.lib_id)
+                if not lib_data:
+                    continue
+                pin_dict = find_pin_by_identifier(lib_data.get("pins", []), pin_id)
+                if not pin_dict:
+                    continue
+                ptype = str(pin_dict.get("type", "")).lower()
+                if ptype in ("output", "power_out"):
+                    sources.add(k)
+                elif ptype in ("input", "power_in"):
+                    sinks.add(k)
+            for sk, snets in sheet_nets.items():
+                if net.name in snets:
+                    touching.add(sk)
+                    if sources:
+                        sinks.add(sk)
+            if len(touching) < 2:
+                continue
+            tlist = sorted(touching)
+            for i, u in enumerate(tlist):
+                for v in tlist[i + 1 :]:
+                    shared[u][v] += 1
+                    shared[v][u] += 1
+            for u in sources:
+                for v in sinks:
+                    if u != v:
+                        dir_w[u][v] += 1
+
+        if not shared and not dir_w:
+            return None
+
+        # Net directed precedence u -> v (strict majority breaks bidirectional pairs)
+        prec: Dict[str, set] = {k: set() for k in item_map}
+        for u, nbrs in dir_w.items():
+            for v, w_uv in nbrs.items():
+                if w_uv > dir_w.get(v, {}).get(u, 0):
+                    prec[u].add(v)
+
+        area = {k: w * h for k, w, h in component_bboxes}
+        width = {k: w for k, w, h in component_bboxes}
+        remaining = list(item_map.keys())
+        ordered: List[str] = []
+
+        while remaining:
+            rem_set = set(remaining)
+            in_deg = {
+                k: sum(1 for p in rem_set if k in prec[p]) for k in remaining
+            }
+            min_in = min(in_deg.values())
+            ready = [k for k in remaining if in_deg[k] == min_in]
+
+            if not ordered:
+                best = max(
+                    ready,
+                    key=lambda k: (
+                        1 if prec[k] else 0,
+                        1 if shared[k] else 0,
+                        sum(shared[k].values()),
+                        area[k],
+                        width[k],
+                        k,
+                    ),
+                )
+            else:
+                last = ordered[-1]
+                best = max(
+                    ready,
+                    key=lambda k: (
+                        sum(1 for p in ordered if k in prec[p]),
+                        shared[last].get(k, 0),
+                        sum(shared[p].get(k, 0) for p in ordered),
+                        1 if prec[k] else 0,
+                        area[k],
+                        width[k],
+                        k,
+                    ),
+                )
+            ordered.append(best)
+            remaining.remove(best)
+
+        return [item_map[k] for k in ordered]
+
     def _place_components(self):
         """
         Use text-flow placement algorithm for component arrangement.
@@ -1074,9 +1252,16 @@ class SchematicWriter:
                         char_width = 1.5
                         name_width = len(sub_name) * char_width + 10
 
-                        # Find longest net name
+                        # Find longest net or bus label name
+                        bus_label_lengths = [
+                            len(net.bus.label)
+                            for net in sub_circ.nets
+                            if getattr(net, "bus", None) is not None
+                        ]
                         max_label_length = max(
-                            (len(net.name) for net in sub_circ.nets), default=0
+                            [len(net.name) for net in sub_circ.nets]
+                            + bus_label_lengths,
+                            default=0,
                         )
 
                         # Calculate bbox including labels that extend beyond sheet
@@ -1122,9 +1307,36 @@ class SchematicWriter:
 
             # Run text-flow placement algorithm
             # Use larger spacing to account for hierarchical labels (not included in placement bbox)
-            placements, selected_sheet = place_with_text_flow(
-                component_bboxes, spacing=15.0
+            ordered_bboxes = (
+                self._order_placement_items_by_connectivity(
+                    component_bboxes, placement_key_map
+                )
+                if self.draw_wires and self._wiring_planned and len(component_bboxes) >= 2
+                else None
             )
+            if ordered_bboxes is not None:
+                from ..schematic.text_flow_placement import SHEET_SIZES, TextFlowPlacer
+
+                size_rank = {s.name: i for i, s in enumerate(SHEET_SIZES)}
+                probe = TextFlowPlacer(spacing=15.0)
+                _, default_sheet = probe.place_components(
+                    component_bboxes, preserve_order=False
+                )
+                _, conn_sheet = probe.place_components(
+                    ordered_bboxes, preserve_order=True
+                )
+                if size_rank.get(conn_sheet, 99) <= size_rank.get(default_sheet, 99):
+                    placements, selected_sheet = place_with_text_flow(
+                        ordered_bboxes, spacing=15.0, preserve_order=True
+                    )
+                else:
+                    placements, selected_sheet = place_with_text_flow(
+                        component_bboxes, spacing=15.0
+                    )
+            else:
+                placements, selected_sheet = place_with_text_flow(
+                    component_bboxes, spacing=15.0
+                )
 
             logger.info(f"📄 PLACE_COMPONENTS: Selected sheet size: {selected_sheet}")
 
@@ -1139,6 +1351,31 @@ class SchematicWriter:
 
             # Apply placements to components and sheets
             placement_map = {ref: (x, y) for ref, x, y in placements}
+
+            # KiCad draws hierarchical Sheetname ~3.5 mm above a sheet rectangle's
+            # top edge; when a child sheet lands on the top row (y1 = 12.7 mm),
+            # reserve 5.08 mm of top headroom before group/link routing so both
+            # the Sheetname and the link keepout stay cleanly inside the frame.
+            if (
+                hasattr(self.circuit, "child_instances")
+                and self.circuit.child_instances
+            ):
+                min_sheet_top = min(
+                    (
+                        placement_map[c["placement_ref"]][1]
+                        - float(c.get("bbox_height", 20.32)) / 2.0
+                        for c in self.circuit.child_instances
+                        if c.get("placement_ref") in placement_map
+                    ),
+                    default=999.0,
+                )
+                if min_sheet_top < 17.78:
+                    import math
+
+                    dy = math.ceil((17.78 - min_sheet_top) / 2.54 - 1e-9) * 2.54
+                    placement_map = {
+                        k: (px, round(py + dy, 4)) for k, (px, py) in placement_map.items()
+                    }
 
             # Apply to components (each unit placed independently using unique keys)
             for placement_key, comp in placement_key_map.items():
@@ -1242,10 +1479,15 @@ class SchematicWriter:
         for comp in self.schematic.components:
             ref = comp.reference
             unit_seen[ref] = unit_seen.get(ref, 0) + 1
-            lib[ref] = SymbolLibCache.get_symbol_data(comp.lib_id)
-            symbol_def = symbol_cache.get_symbol(comp.lib_id)
-            if (getattr(symbol_def, "units", 1) if symbol_def else 1) > 1:
-                excluded.add(ref)
+            lib_data = SymbolLibCache.get_symbol_data(comp.lib_id)
+            lib[ref] = lib_data
+            if lib_data is not None:
+                if (lib_data.get("unit_count", 1) or 1) > 1:
+                    excluded.add(ref)
+            else:
+                symbol_def = symbol_cache.get_symbol(comp.lib_id)
+                if (getattr(symbol_def, "units", 1) if symbol_def else 1) > 1:
+                    excluded.add(ref)
         excluded.update(ref for ref, n in unit_seen.items() if n > 1)
 
         circuit_nets = (
@@ -1785,6 +2027,9 @@ class SchematicWriter:
             else:
                 if "labels" not in self.schematic._data:
                     self.schematic._data["labels"] = []
+                from ..schematic.label_utils import calculate_hierarchical_label_justify
+
+                justify_h = calculate_hierarchical_label_justify(label.rotation)
                 label_dict = {
                     "uuid": label.uuid,
                     "position": {"x": label.position.x, "y": label.position.y},
@@ -1796,6 +2041,8 @@ class SchematicWriter:
                     ),
                     "rotation": label.rotation,
                     "size": label.size,
+                    "justify_h": justify_h,
+                    "justify_v": "bottom",
                 }
                 self.schematic._data["labels"].append(label_dict)
 
@@ -1836,6 +2083,7 @@ class SchematicWriter:
 
         # Pins joined by local wires get no label of their own (wiring mode)
         wired_pins = wiring_plan.wired_pin_set(self._wiring_routed, self._wiring_links)
+        dp_labelled: set = set()  # wired differential-pair nets already labelled
 
         for net in circuit_nets:
             net_name = net.name
@@ -1887,7 +2135,14 @@ class SchematicWriter:
                     continue
 
                 if (actual_ref, str(pin_dict.get("number"))) in wired_pins:
-                    continue
+                    # A wired net gets no label, so KiCad names it after a pin
+                    # ("Net-(U11-S0_TXP)"). Differential-pair legs must keep
+                    # their <pair>_P/_N name -- KiCad's diff-pair router, DRC
+                    # skew rules and external routers pair nets by name -- so
+                    # each wired pair leg keeps exactly one label.
+                    if not getattr(net, "differential_pair", None) or net_name in dp_labelled:
+                        continue
+                    dp_labelled.add(net_name)
 
                 # Multi-unit parts: the label belongs on the unit that owns the pin
                 pin_unit = pin_dict.get("unit")

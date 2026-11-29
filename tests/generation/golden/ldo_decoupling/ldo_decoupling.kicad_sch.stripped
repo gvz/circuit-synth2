@@ -435,7 +435,7 @@
 	)
 	(symbol
 		(lib_id "Regulator_Linear:AMS1117-3.3")
-		(at 38.1 30.48 0)
+		(at 38.1 25.4 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -444,7 +444,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "U1"
-			(at 34.29 33.655 0.0000)
+			(at 33.02 22.225 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -453,7 +453,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
-			(at 38.1 35.56 0.0000)
+			(at 38.1 30.48 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -462,7 +462,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 40.64 35.5599 0)
+			(at 40.64 30.4799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -471,7 +471,7 @@
 			)
 		)
 		(property "project_name" "ldo_decoupling"
-			(at 40.64 35.5599 0)
+			(at 40.64 30.4799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -480,7 +480,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 40.64 35.5599 0)
+			(at 40.64 30.4799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -508,7 +508,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 96.52 33.02 0)
+		(at 96.52 35.56 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -517,7 +517,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "C1"
-			(at 97.155 35.56 0.0000)
+			(at 99.695 34.29 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -526,7 +526,7 @@
 			)
 		)
 		(property "Value" "10uF"
-			(at 97.155 30.48 0.0000)
+			(at 99.695 36.83 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -535,7 +535,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 97.4852 29.21 0.0000)
+			(at 97.4852 31.75 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -544,7 +544,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 99.06 38.0999 0)
+			(at 99.06 40.6399 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -553,7 +553,7 @@
 			)
 		)
 		(property "project_name" "ldo_decoupling"
-			(at 99.06 38.0999 0)
+			(at 99.06 40.6399 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -562,7 +562,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 99.06 38.0999 0)
+			(at 99.06 40.6399 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -587,7 +587,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 71.12 35.56 0)
+		(at 71.12 38.1 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -596,7 +596,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "C2"
-			(at 71.755 38.1 0.0000)
+			(at 74.295 36.83 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -605,7 +605,7 @@
 			)
 		)
 		(property "Value" "10uF"
-			(at 71.755 33.02 0.0000)
+			(at 74.295 39.37 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -614,7 +614,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 72.0852 31.75 0.0000)
+			(at 72.0852 34.29 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -623,7 +623,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 73.66 40.6399 0)
+			(at 73.66 43.1799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -632,7 +632,7 @@
 			)
 		)
 		(property "project_name" "ldo_decoupling"
-			(at 73.66 40.6399 0)
+			(at 73.66 43.1799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -641,7 +641,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 73.66 40.6399 0)
+			(at 73.66 43.1799 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -666,7 +666,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 38.1 38.1 0)
+		(at 38.1 33.02 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -675,7 +675,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "#PWR001"
-			(at 38.1 31.75 0.0000)
+			(at 38.1 26.67 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -685,7 +685,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 38.1 43.18 0)
+			(at 38.1 36.83 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -693,7 +693,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 38.1 38.1 0.0000)
+			(at 38.1 33.02 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -715,7 +715,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 38.1 38.1 0)
+		(at 96.52 39.37 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -724,7 +724,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "#PWR002"
-			(at 38.1 31.75 0.0000)
+			(at 96.52 33.02 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -734,7 +734,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 38.1 43.18 0)
+			(at 96.52 43.18 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -742,7 +742,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 38.1 38.1 0.0000)
+			(at 96.52 39.37 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -764,7 +764,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 96.52 36.83 0)
+		(at 71.12 41.91 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -773,7 +773,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "#PWR003"
-			(at 96.52 30.48 0.0000)
+			(at 71.12 35.56 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -783,7 +783,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 96.52 41.910000000000004 0)
+			(at 71.12 45.72 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -791,7 +791,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 96.52 36.83 0.0000)
+			(at 71.12 41.91 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -811,118 +811,43 @@
 			)
 		)
 	)
-	(symbol
-		(lib_id "power:GND")
-		(at 71.12 39.37 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(fields_autoplaced no)
-		(uuid X)
-		(property "Reference" "#PWR004"
-			(at 71.12 33.02 0.0000)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-				(hide yes)
-			)
-		)
-		(property "Value" "GND"
-			(at 71.12 44.45 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 71.12 39.37 0.0000)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid X)
-		)
-		(instances
-			(project ""
-				(path "/"
-					(reference "#PWR004")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(hierarchical_label "VOUT"
-		(shape input)
-		(at 45.72 30.48 0.0000)
+	(label "VOUT"
+		(at 45.72 25.4 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "VOUT"
-		(shape input)
-		(at 45.72 30.48 0.0000)
+	(label "VOUT"
+		(at 71.12 34.29 90)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "VOUT"
-		(shape input)
-		(at 71.12 31.75 90)
+	(label "VIN"
+		(at 30.48 25.4 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "VIN"
-		(shape input)
-		(at 30.48 30.48 180)
+	(label "VIN"
+		(at 96.52 31.75 90)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
-		)
-		(uuid X)
-	)
-	(hierarchical_label "VIN"
-		(shape input)
-		(at 30.48 30.48 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid X)
-	)
-	(hierarchical_label "VIN"
-		(shape input)
-		(at 96.52 29.21 90)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)

@@ -225,7 +225,10 @@ def route_group(
             return None
         return key
 
-    # 1. stub and chain links: one straight wire each
+    # 1. stub and chain links: straight wire (or 1-bend L-wire for vertical power shunts)
+    from .geometry import pin_outward
+    from .layout import _lib_pin
+
     for sat in group.satellites:
         if sat.kind == "power" or sat.net not in signal:
             continue
@@ -236,8 +239,23 @@ def route_group(
         if router.pin_net[own] != sat.net or router.pin_net[anchor] != sat.net:
             continue
         a, b = router.pin_point[anchor], router.pin_point[own]
-        if len(_paths(a, b)) == 1 and router.try_path([a, b], sat.net):
-            router.wired.update((own, anchor))
+        cands = _paths(a, b)
+        if len(cands) == 1:
+            if router.try_path(cands[0], sat.net):
+                router.wired.update((own, anchor))
+        elif len(cands) == 2 and sat.ref not in layout.fan:
+            anchor_member = layout.placed.get(sat.anchor.ref)
+            if anchor_member is not None:
+                ox, _ = pin_outward(
+                    anchor_member.rotation,
+                    _lib_pin(lib[sat.anchor.ref], sat.anchor.pin),
+                )
+                if ox == 0:
+                    cands = [cands[1], cands[0]]
+            for cand in cands:
+                if router.try_path(cand, sat.net):
+                    router.wired.update((own, anchor))
+                    break
 
     # 1b. fan paths: stub satellites that sit in a fan column
     for sat in group.satellites:
@@ -274,6 +292,24 @@ def route_group(
         cands.sort(key=lambda k: (k.ref != group.hub, k.ref, pin_sort_key(k.pin)))
         net_pins[net.name] = cands
         _route_net(router, net, cands)
+
+    # Pre-seed router.placed_labels with unwired signal pin labels so wire
+    # label stubs automatically steer away from adjacent unwired pin labels.
+    from .router import _estimate_label_rect
+
+    for pref, net_name in router.pin_net.items():
+        if pref in router.wired or net_name not in signal:
+            continue
+        member = layout.placed.get(pref.ref)
+        if member is None or pref.ref not in lib:
+            continue
+        try:
+            lpin = _lib_pin(lib[pref.ref], pref.pin)
+        except KeyError:
+            continue
+        px, py = router.pin_point[pref]
+        ox, oy = pin_outward(member.rotation, lpin)
+        router.placed_labels.append(_estimate_label_rect((px, py), net_name, ox, oy))
 
     # 3. one label per wired net that needs one
     labels: List[LabelAnchor] = []

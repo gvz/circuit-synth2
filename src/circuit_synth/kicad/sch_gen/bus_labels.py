@@ -45,5 +45,5 @@ def buses_shared_with_parent(
     for net in _net_iter(circuit.nets):
         bus = getattr(net, "bus", None)
         if bus is not None and net.name in crossing and bus.name not in found:
-            found[bus.name] = BusRef(bus.name, bus.width, 0)
+            found[bus.name] = BusRef(bus.name, bus.width, 0, members=bus.members)
     return [found[k] for k in sorted(found)]

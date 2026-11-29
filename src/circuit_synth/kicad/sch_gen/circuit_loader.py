@@ -67,6 +67,8 @@ class Net:
         self.properties = {}
         # Bus membership, or None for nets that are not part of a bus.
         self.bus: Optional[BusRef] = None
+        # Differential pair base name, or None for single-ended nets.
+        self.differential_pair: Optional[str] = None
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "Net":
@@ -83,6 +85,7 @@ class Net:
         net.properties = data.get("properties", {})
         bus = data.get("bus")
         net.bus = BusRef.from_dict(bus) if bus else None
+        net.differential_pair = data.get("differential_pair")
         return net
 
     def __repr__(self):
@@ -286,6 +289,7 @@ def _parse_circuit(circ_data: dict, sub_dict: Dict[str, Circuit]) -> Circuit:
                 "impedance": net_info.get("impedance"),
                 "properties": net_info.get("properties", {}),
                 "bus": net_info.get("bus"),
+                "differential_pair": net_info.get("differential_pair"),
             }
             net_obj = Net.from_dict(net_dict)
 

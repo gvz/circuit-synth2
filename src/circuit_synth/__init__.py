@@ -100,6 +100,8 @@ from .core import (
     Component,
     ComponentError,
     DependencyContainer,
+    DifferentialBus,
+    DifferentialPair,
     IDependencyContainer,
     Net,
     Pin,
@@ -108,8 +110,11 @@ from .core import (
     ValidationError,
     circuit,
     find_replaceable_components,
+    is_differential_pair_net_name,
     replace_components,
     replace_multiple,
+    validate_differential_pair_name,
+    validate_differential_pair_nets,
 )
 
 # Annotation imports
@@ -145,6 +150,7 @@ from .quality_assurance import (
     ValidationIssue,
     run_erc,
     validate,
+    validate_differential_pairs,
     validate_manufacturing,
     validate_naming,
     validate_properties,
@@ -178,6 +184,11 @@ __all__ = [
     "Net",
     "Bus",
     "BusRef",
+    "DifferentialPair",
+    "DifferentialBus",
+    "is_differential_pair_net_name",
+    "validate_differential_pair_name",
+    "validate_differential_pair_nets",
     "Pin",
     "circuit",
     # Component replacement
@@ -224,6 +235,7 @@ __all__ = [
     "validate_properties",
     "validate_manufacturing",
     "validate_naming",
+    "validate_differential_pairs",
     # ERC
     "run_erc",
     "ERCResults",

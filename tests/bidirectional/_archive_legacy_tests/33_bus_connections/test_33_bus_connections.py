@@ -183,15 +183,15 @@ def test_33_bus_connections(request):
         with open(schematic_file, 'r') as f:
             sch_content = f.read()
 
-        # Check for hierarchical labels for each bus line
+        # Check for labels for each bus line (local: single-sheet design)
         bus_nets = ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]
         found_labels = {}
 
         for bus_net in bus_nets:
-            label_count = sch_content.count(f'hierarchical_label "{bus_net}"')
+            label_count = sch_content.count(f'(label "{bus_net}"')
             found_labels[bus_net] = label_count
 
-        print(f"   Hierarchical labels found:")
+        print(f"   Labels found:")
         for bus_net in bus_nets:
             count = found_labels[bus_net]
             status = "✓" if count >= 2 else "✗"
@@ -200,7 +200,7 @@ def test_33_bus_connections(request):
         # Verify all 8 bus lines have at least 2 labels (MCU and MEM)
         for bus_net in bus_nets:
             assert found_labels[bus_net] >= 2, (
-                f"{bus_net} missing hierarchical labels! "
+                f"{bus_net} missing labels! "
                 f"Expected ≥2, found {found_labels[bus_net]}"
             )
 

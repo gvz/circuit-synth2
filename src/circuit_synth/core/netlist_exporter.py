@@ -277,7 +277,9 @@ class NetlistExporter:
                 # Same for power nets: their power symbol must be drawn on
                 # every sheet the net reaches, not only the owning one.
                 if inherited is not None and (
-                    inherited.bus is not None or inherited.is_power
+                    inherited.bus is not None
+                    or inherited.is_power
+                    or inherited.differential_pair is not None
                 ):
                     net_obj = inherited
             if net_obj:
@@ -292,6 +294,8 @@ class NetlistExporter:
                 }
                 if net_obj.bus is not None:
                     net_entry["bus"] = net_obj.bus.to_dict()
+                if net_obj.differential_pair is not None:
+                    net_entry["differential_pair"] = net_obj.differential_pair
                 data["nets"][net_name] = net_entry
             else:
                 # Fallback: just nodes as direct list (for backward compatibility)

@@ -615,7 +615,7 @@
 	)
 	(symbol
 		(lib_id "Device:Q_NPN")
-		(at 33.02 38.1 0)
+		(at 35.56 40.64 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -624,7 +624,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "Q1"
-			(at 38.1 39.37 0.0000)
+			(at 33.02 34.29 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -633,7 +633,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 38.1 40.64 0.0000)
+			(at 40.64 43.18 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -642,7 +642,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 35.56 43.1799 0)
+			(at 38.1 45.7199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -651,7 +651,7 @@
 			)
 		)
 		(property "project_name" "transistor_switch"
-			(at 35.56 43.1799 0)
+			(at 38.1 45.7199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -660,7 +660,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 35.56 43.1799 0)
+			(at 38.1 45.7199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -688,7 +688,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 60.96 38.1 0)
+		(at 60.96 40.64 90)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -697,25 +697,23 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R1"
-			(at 62.992 38.1 90)
+			(at 60.96 38.1 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "10k"
-			(at 60.96 38.1 90)
+			(at 60.96 43.18 270)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
-			(at 59.182 38.1 90)
+			(at 59.182 40.64 90)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -724,7 +722,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 63.5 43.1799 0)
+			(at 63.5 45.7199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -733,7 +731,7 @@
 			)
 		)
 		(property "project_name" "transistor_switch"
-			(at 63.5 43.1799 0)
+			(at 63.5 45.7199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -742,7 +740,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 63.5 43.1799 0)
+			(at 63.5 45.7199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -776,7 +774,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "R2"
-			(at 88.392 38.1 90)
+			(at 88.265 36.83 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -785,7 +783,7 @@
 			)
 		)
 		(property "Value" "10k"
-			(at 86.36 38.1 90)
+			(at 88.265 39.37 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -846,7 +844,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 35.56 43.18 0)
+		(at 38.1 45.72 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -855,7 +853,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "#PWR001"
-			(at 35.56 36.83 0.0000)
+			(at 38.1 39.37 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -865,7 +863,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 35.56 48.26 0)
+			(at 38.1 49.53 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -873,7 +871,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 35.56 43.18 0.0000)
+			(at 38.1 45.72 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -914,7 +912,7 @@
 			)
 		)
 		(property "Value" "+5V"
-			(at 86.36 29.21 0)
+			(at 86.36 30.48 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -942,58 +940,53 @@
 			)
 		)
 	)
-	(hierarchical_label "BASE"
-		(shape input)
-		(at 27.94 38.1 180)
+	(label "BASE"
+		(at 30.48 40.64 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "BASE"
-		(shape input)
-		(at 60.96 41.91 270)
+	(label "BASE"
+		(at 64.77 40.64 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "COLL"
-		(shape input)
-		(at 35.56 33.02 90)
+	(label "COLL"
+		(at 38.1 35.56 90)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "COLL"
-		(shape input)
+	(label "COLL"
 		(at 86.36 41.91 270)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "CTRL"
-		(shape input)
-		(at 60.96 34.29 90)
+	(label "CTRL"
+		(at 57.15 40.64 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify right bottom)
 		)
 		(uuid X)
 	)

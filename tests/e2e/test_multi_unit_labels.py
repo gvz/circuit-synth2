@@ -26,14 +26,13 @@ TWO_UNIT_LIB = """(kicad_symbol_lib (version 20231120) (generator test)
 """
 
 
-def test_multi_unit_pin_labels_land_on_their_own_unit(tmp_path: Path, monkeypatch):
+def test_multi_unit_pin_labels_land_on_their_own_unit(
+    tmp_path: Path, monkeypatch, private_symbol_library
+):
     if shutil.which("kicad-cli") is None:
         pytest.skip("kicad-cli not available")
     monkeypatch.chdir(tmp_path)
-    libdir = tmp_path / "syms"
-    libdir.mkdir()
-    (libdir / "Dual.kicad_sym").write_text(TWO_UNIT_LIB)
-    monkeypatch.setenv("KICAD_SYMBOL_DIR", str(libdir))
+    private_symbol_library("Dual", TWO_UNIT_LIB)
 
     @circuit(name="mu")
     def mu():
@@ -51,9 +50,19 @@ def test_multi_unit_pin_labels_land_on_their_own_unit(tmp_path: Path, monkeypatc
     sch = tmp_path / "mu" / "mu.kicad_sch"
     out = tmp_path / "n.xml"
     subprocess.run(
-        ["kicad-cli", "sch", "export", "netlist", "--format", "kicadxml",
-         "--output", str(out), str(sch)],
-        check=True, capture_output=True,
+        [
+            "kicad-cli",
+            "sch",
+            "export",
+            "netlist",
+            "--format",
+            "kicadxml",
+            "--output",
+            str(out),
+            str(sch),
+        ],
+        check=True,
+        capture_output=True,
     )
     pins = {}
     for net in ET.parse(out).getroot().findall("./nets/net"):

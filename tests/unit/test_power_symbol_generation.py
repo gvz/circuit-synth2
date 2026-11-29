@@ -151,8 +151,8 @@ class TestPowerSymbolGeneration:
             assert 'hierarchical_label "VCC"' not in content
             assert 'hierarchical_label "+3V3"' not in content
 
-    def test_regular_nets_still_use_hierarchical_labels(self):
-        """Non-power nets should still use hierarchical labels."""
+    def test_regular_nets_still_use_net_labels(self):
+        """Non-power nets get net labels; on a single sheet they are local."""
 
         @circuit(name="test_mixed")
         def test_mixed():
@@ -195,8 +195,9 @@ class TestPowerSymbolGeneration:
             assert 'lib_id "power:GND"' in content
             assert 'hierarchical_label "GND"' not in content
 
-            # DATA should use hierarchical label
-            assert 'hierarchical_label "DATA"' in content
+            # DATA should use a label; the sheet has no parent, so it is local
+            assert '(label "DATA"' in content
+            assert 'hierarchical_label "DATA"' not in content
 
 
 class TestNetJSONSerialization:

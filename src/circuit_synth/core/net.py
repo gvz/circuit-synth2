@@ -34,9 +34,8 @@ class Net:
         # Prevent auto-detection
         >>> not_power = Net(name="GND_SENSE", is_power=False)
 
-        # Differential pair (KiCad detects automatically by name)
-        >>> usb_dp = Net(name="USB_DP", impedance=90)  # KiCad pairs USB_DP/USB_DN
-        >>> usb_dn = Net(name="USB_DN", impedance=90)
+        # Differential pair (recommended: use DifferentialPair for strict _P/_N naming)
+        >>> usb = DifferentialPair("USB", impedance=90)  # Creates USB_P and USB_N
 
         # High current trace
         >>> power_5v = Net(name="+5V", trace_current=2000)  # 2A, auto-detected as power
@@ -45,8 +44,10 @@ class Net:
         >>> rf = Net(name="RF_OUT", impedance=50, substrate_height=1.6)
 
     Note:
-        Differential pairs use KiCad naming conventions (_P/_N, +/-, etc.).
-        KiCad automatically detects and routes them as differential pairs.
+        Differential pairs in circuit-synth strictly use uppercase ``_P`` and
+        ``_N`` suffixes (e.g. ``USB_P`` / ``USB_N``). Prefer
+        :class:`DifferentialPair` or :class:`DifferentialBus` to enforce this
+        convention automatically.
     """
 
     def __init__(
@@ -65,10 +66,10 @@ class Net:
         Create an electrical net.
 
         Args:
-            name: Net name (e.g., "GND", "USB_DP"). Auto-generated if None.
-                 For differential pairs, use KiCad naming conventions:
-                 - NAME_P / NAME_N  (e.g., USB_DP / USB_DN)
-                 - NAME+ / NAME-    (e.g., ETH_TX+ / ETH_TX-)
+            name: Net name (e.g., "GND", "USB_P"). Auto-generated if None.
+                 For differential pairs, legs must strictly end in uppercase
+                 ``_P`` and ``_N`` (e.g. ``USB_P`` / ``USB_N``, ``ETH_TX_P`` / ``ETH_TX_N``).
+                 Prefer :class:`DifferentialPair` or :class:`DifferentialBus`.
             is_power: Power net flag. None (default) = auto-detect from name,
                      True = explicitly mark as power net,
                      False = explicitly NOT a power net.
@@ -81,7 +82,7 @@ class Net:
 
         Note:
             Differential pairs are detected automatically by KiCad based on net naming.
-            Use matching prefixes with _P/_N, +/-, or similar suffixes.
+            Always use matching prefixes with strictly uppercase ``_P`` / ``_N`` suffixes.
         """
         self.name = name
         self._pins: Set["Pin"] = set()
@@ -101,6 +102,7 @@ class Net:
         self.impedance = impedance
         self.properties: Dict[str, Any] = properties
         self.bus: Optional["BusRef"] = None
+        self.differential_pair: Optional[str] = None
 
         # Validate at construction time
         self._validate_construction()
@@ -171,6 +173,8 @@ class Net:
         }
         if self.bus is not None:
             result["bus"] = self.bus.to_dict()
+        if self.differential_pair is not None:
+            result["differential_pair"] = self.differential_pair
         return result
 
     @staticmethod
@@ -195,6 +199,7 @@ class Net:
 
         bus_data = data.get("bus")
         net.bus = BusRef.from_dict(bus_data) if bus_data else None
+        net.differential_pair = data.get("differential_pair")
         return net
 
     def __repr__(self):

@@ -34,7 +34,8 @@ def test_oracle_detects_a_missing_connection(tmp_path):
     proj = generate(FIXTURES["divider_feedback"], tmp_path)
     text = proj.root_sch.read_text()
     # delete every ADJ label -> ADJ pins become singletons
-    broken = re.sub(r'\(hierarchical_label "ADJ".*?\n\t\)\n', "", text, flags=re.S)
+    broken, removed = re.subn(r'\t\(label "ADJ".*?\n\t\)\n', "", text, flags=re.S)
+    assert removed > 0  # the sabotage must actually remove labels
     proj.root_sch.write_text(broken)
     assert kicad_pin_partition(proj.root_sch) != python_pin_partition(proj.json_path)
 

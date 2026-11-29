@@ -204,11 +204,12 @@ def test_shared_link_keeps_exactly_one_label(tmp_path):
     the sheet pin."""
     proj = generate(FIXTURES["link_shared_with_sheet"], tmp_path, draw_wires=True)
     text = proj.root_sch.read_text()
-    # One hierarchical label for the wired link. The sheet symbol's own pin
-    # also carries a plain (label "MID") beside it, written by the sheet
-    # renderer in both modes and unrelated to wiring (visible in the
-    # committed label-mode golden), so the total is two.
-    assert len(re.findall(r'\(hierarchical_label "MID"', text)) == 1
+    # One label for the wired link. The sheet symbol's own pin also carries
+    # a (label "MID") beside it, written by the sheet renderer in both modes
+    # and unrelated to wiring (visible in the committed label-mode golden),
+    # so the total is two. The root sheet has no parent, so neither label
+    # is hierarchical.
+    assert len(re.findall(r'\(hierarchical_label "MID"', text)) == 0
     assert len(re.findall(LABEL.format("MID"), text)) == 2
 
 

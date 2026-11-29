@@ -314,7 +314,7 @@
 	)
 	(symbol
 		(lib_id "Device:D")
-		(at 33.02 25.4 0)
+		(at 33.02 27.94 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -323,16 +323,15 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "D1"
-			(at 33.02 27.94 0.0000)
+			(at 33.02 25.4 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Diode_SMD:D_0603_1608Metric"
-			(at 33.02 25.4 0.0000)
+			(at 33.02 27.94 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -341,7 +340,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 35.56 30.4799 0)
+			(at 35.56 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -350,7 +349,7 @@
 			)
 		)
 		(property "project_name" "no_hub_horizontal"
-			(at 35.56 30.4799 0)
+			(at 35.56 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -359,7 +358,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 35.56 30.4799 0)
+			(at 35.56 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -384,7 +383,7 @@
 	)
 	(symbol
 		(lib_id "Device:D")
-		(at 66.04 25.4 0)
+		(at 66.04 27.94 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -393,16 +392,15 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "D2"
-			(at 66.04 27.94 0.0000)
+			(at 66.04 25.4 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Footprint" "Diode_SMD:D_0603_1608Metric"
-			(at 66.04 25.4 0.0000)
+			(at 66.04 27.94 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -411,7 +409,7 @@
 			)
 		)
 		(property "hierarchy_path" "/UUID"
-			(at 68.58 30.4799 0)
+			(at 68.58 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -420,7 +418,7 @@
 			)
 		)
 		(property "project_name" "no_hub_horizontal"
-			(at 68.58 30.4799 0)
+			(at 68.58 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -429,7 +427,7 @@
 			)
 		)
 		(property "root_uuid" "UUID"
-			(at 68.58 30.4799 0)
+			(at 68.58 33.0199 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -454,7 +452,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 69.85 25.4 90)
+		(at 69.85 27.94 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -463,7 +461,7 @@
 		(fields_autoplaced no)
 		(uuid X)
 		(property "Reference" "#PWR001"
-			(at 76.2 25.4 90)
+			(at 69.85 21.59 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -473,7 +471,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 74.93 25.4 0)
+			(at 69.85 31.75 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -481,7 +479,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 69.85 25.4 0.0000)
+			(at 69.85 27.94 0.0000)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -501,36 +499,33 @@
 			)
 		)
 	)
-	(hierarchical_label "VIN"
-		(shape input)
-		(at 29.21 25.4 180)
+	(label "VIN"
+		(at 29.21 27.94 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "MID"
-		(shape input)
-		(at 36.83 25.4 0.0000)
+	(label "MID"
+		(at 36.83 27.94 0.0000)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left)
+			(justify left bottom)
 		)
 		(uuid X)
 	)
-	(hierarchical_label "MID"
-		(shape input)
-		(at 62.23 25.4 180)
+	(label "MID"
+		(at 62.23 27.94 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right)
+			(justify right bottom)
 		)
 		(uuid X)
 	)

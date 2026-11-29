@@ -127,6 +127,11 @@ def test_44_subcircuit_hierarchical_ports(request):
         # (hierarchical_label "VCC" ...)
         hierarchical_label_pattern = r'\(hierarchical_label\s+"([^"]+)"'
         initial_labels = re.findall(hierarchical_label_pattern, subcircuit_content)
+        # VCC and GND are power nets: they get power symbols, which KiCad
+        # connects across sheets, instead of hierarchical labels and pins.
+        power_pattern = r'\(lib_id\s+"power:([^"]+)"'
+        initial_power = set(re.findall(power_pattern, subcircuit_content))
+        initial_labels += sorted(initial_power)
 
         print(f"   Hierarchical labels found in subcircuit: {len(initial_labels)}")
         for label in initial_labels:
@@ -160,7 +165,7 @@ def test_44_subcircuit_hierarchical_ports(request):
         # (pin "VCC" passive ...)
         sheet_pin_pattern = r'\(pin\s+"([^"]+)"\s+(input|output|bidirectional|passive)'
         initial_pins = re.findall(sheet_pin_pattern, parent_content)
-        initial_pin_names = [pin[0] for pin in initial_pins]
+        initial_pin_names = [pin[0] for pin in initial_pins] + sorted(initial_power)
 
         print(f"   Hierarchical pins found on sheet symbol: {len(initial_pin_names)}")
         for pin_name in initial_pin_names:
@@ -352,7 +357,10 @@ def test_44_subcircuit_hierarchical_ports(request):
 
         # Read updated subcircuit schematic
         subcircuit_content_updated = subcircuit_schematic.read_text()
-        updated_labels = re.findall(hierarchical_label_pattern, subcircuit_content_updated)
+        updated_power = set(re.findall(power_pattern, subcircuit_content_updated))
+        updated_labels = re.findall(
+            hierarchical_label_pattern, subcircuit_content_updated
+        ) + sorted(updated_power)
 
         print(f"   Hierarchical labels after update: {len(updated_labels)}")
         for label in updated_labels:
@@ -361,7 +369,7 @@ def test_44_subcircuit_hierarchical_ports(request):
         # Read updated parent schematic
         parent_content_updated = parent_schematic.read_text()
         updated_pins = re.findall(sheet_pin_pattern, parent_content_updated)
-        updated_pin_names = [pin[0] for pin in updated_pins]
+        updated_pin_names = [pin[0] for pin in updated_pins] + sorted(updated_power)
 
         print(f"\n   Hierarchical pins after update: {len(updated_pin_names)}")
         for pin_name in updated_pin_names:

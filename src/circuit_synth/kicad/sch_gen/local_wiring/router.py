@@ -218,6 +218,7 @@ class Router:
         self.area = area  # text-flow reserves this; wiring stays inside
         self.segments: List[Segment] = []
         self.wired: Set[PinRef] = set()
+        self.placed_labels: List[Rect] = []
 
     def blocked(
         self,
@@ -332,23 +333,92 @@ def junctions(segments: List[Segment], pin_points: Set[Point]) -> List[Point]:
     return sorted(out)
 
 
+def _estimate_label_rect(end: Point, net: str, dx: int, dy: int) -> Rect:
+    """Conservative bounding box for a KiCad local/hierarchical label at ``end``."""
+    length = max(1, len(net)) * 1.15 + 1.8
+    height = 2.0
+    ex, ey = end
+    if dx > 0:
+        return Rect(ex + 0.1, ey - height, ex + length, ey + 0.35)
+    if dx < 0:
+        return Rect(ex - length, ey - height, ex - 0.1, ey + 0.35)
+    if dy < 0:
+        return Rect(ex - height, ey - length, ex + 0.35, ey - 0.1)
+    return Rect(ex - height, ey + 0.1, ex + 0.35, ey + length)
+
+
+def _label_rect_cost(router: Router, rect: Rect) -> float:
+    """Collision cost for placing a label text box at ``rect``."""
+    cost = 0.0
+    for body in router.bodies:
+        if rect.intersects(body, clearance=0.2):
+            cost += 1000.0
+    for prev in router.placed_labels:
+        if rect.intersects(prev, clearance=0.2):
+            cost += 800.0
+    for seg in router.segments:
+        sbox = Rect(
+            min(seg.x1, seg.x2) - 0.25,
+            min(seg.y1, seg.y2) - 0.25,
+            max(seg.x1, seg.x2) + 0.25,
+            max(seg.y1, seg.y2) + 0.25,
+        )
+        if rect.intersects(sbox, clearance=0.0):
+            cost += 600.0
+    if not (
+        router.area.contains(rect.x1, rect.y1)
+        and router.area.contains(rect.x2, rect.y2)
+    ):
+        cost += 25.0
+    return cost
+
+
+def _candidate_anchors(seg: Segment) -> List[Point]:
+    """Interior grid anchor points along ``seg`` (midpoint first, then quarters)."""
+    horizontal = abs(seg.y1 - seg.y2) < _EPS
+    pts: List[Point] = []
+    for frac in (0.5, 0.25, 0.75):
+        if horizontal:
+            cand = _pt(snap(seg.x1 + (seg.x2 - seg.x1) * frac), seg.y1)
+        else:
+            cand = _pt(seg.x1, snap(seg.y1 + (seg.y2 - seg.y1) * frac))
+        if _interior(cand, seg) and not any(_same(cand, p) for p in pts):
+            pts.append(cand)
+    return pts
+
+
 def place_label(router: Router, net: str) -> Optional[Tuple[Segment, LabelAnchor]]:
-    """Find a 2.54 mm perpendicular stub off one of the net's wires."""
+    """Find the cleanest 2.54 mm perpendicular stub off one of the net's wires.
+
+    Every candidate stub is collision-checked with ``router.blocked`` first;
+    among unblocked stubs, candidates are ranked by whether the rendered label
+    text clears symbol bodies, other wires, previously placed labels, and the
+    routable area (preferring horizontal readable text when tied).
+    """
+    best: Optional[Tuple[float, Segment, LabelAnchor, Rect]] = None
     for seg in [s for s in router.segments if s.net == net]:
         horizontal = abs(seg.y1 - seg.y2) < _EPS
-        mid = (snap((seg.x1 + seg.x2) / 2), snap((seg.y1 + seg.y2) / 2))
-        if horizontal:
-            mid = _pt(mid[0], seg.y1)
-        else:
-            mid = _pt(seg.x1, mid[1])
-        if not _interior(mid, seg):
-            continue  # 1.27 mm segment: no grid point strictly inside
         dirs = [(0, -1), (0, 1)] if horizontal else [(1, 0), (-1, 0)]
-        for dx, dy in dirs:
-            end = _pt(snap(mid[0] + dx * LABEL_STUB), snap(mid[1] + dy * LABEL_STUB))
-            stub = Segment(mid[0], mid[1], end[0], end[1], net)
-            reason = router.blocked(stub, [mid])
-            if reason is None:
-                return stub, LabelAnchor(net, end[0], end[1], _LABEL_ROTATION[(dx, dy)])
-            logger.debug("Label stub %s rejected: %s", stub, reason)
-    return None
+        # Prefer horizontal labels (off vertical segments) slightly over vertical
+        orient_pref = 0.5 if horizontal else 0.0
+        for pt_idx, mid in enumerate(_candidate_anchors(seg)):
+            for dir_idx, (dx, dy) in enumerate(dirs):
+                end = _pt(snap(mid[0] + dx * LABEL_STUB), snap(mid[1] + dy * LABEL_STUB))
+                stub = Segment(mid[0], mid[1], end[0], end[1], net)
+                reason = router.blocked(stub, [mid])
+                if reason is not None:
+                    logger.debug("Label stub %s rejected: %s", stub, reason)
+                    continue
+                lrect = _estimate_label_rect(end, net, dx, dy)
+                cost = _label_rect_cost(router, lrect) + orient_pref + pt_idx * 0.2 + dir_idx * 0.05
+                anchor = LabelAnchor(net, end[0], end[1], _LABEL_ROTATION[(dx, dy)])
+                if best is None or cost < best[0]:
+                    best = (cost, stub, anchor, lrect)
+                    if cost == 0.0:
+                        router.placed_labels.append(lrect)
+                        return stub, anchor
+    if best is None:
+        return None
+    _, stub, anchor, lrect = best
+    router.placed_labels.append(lrect)
+    return stub, anchor

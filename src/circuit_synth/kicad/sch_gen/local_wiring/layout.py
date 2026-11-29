@@ -213,6 +213,42 @@ def _validate(
         demoted.update(drop)
 
 
+def _is_ground_net(net_name: str) -> bool:
+    """Return True if a power net name represents ground / negative return."""
+    upper = net_name.upper()
+    return any(tok in upper for tok in ("GND", "VSS", "VEE"))
+
+
+def _shunt_power_vdir(
+    sat: Satellite,
+    group: Group,
+    lib: Dict[str, dict],
+    nets: List[NetInfo],
+) -> Optional[Tuple[dict, int]]:
+    """Return ``(free_pin, vdir)`` if ``sat`` is a leaf 2-pin shunt to power.
+
+    ``vdir`` is ``+1`` (down) for ground/return rails and ``-1`` (up) for
+    positive supply rails. Returns ``None`` when ``sat`` has chained children
+    or its free pin is not on a power net.
+    """
+    if any(other.kind == "chain" and other.anchor.ref == sat.ref for other in group.satellites):
+        return None
+    pins = lib[sat.ref].get("pins", [])
+    if len(pins) != 2:
+        return None
+    free_pins = [p for p in pins if str(p.get("number")) != sat.own_pin]
+    if len(free_pins) != 1:
+        return None
+    free_pin = free_pins[0]
+    free_num = str(free_pin.get("number"))
+    for net in nets:
+        if not net.is_power:
+            continue
+        if any(p.ref == sat.ref and p.pin == free_num for p in net.pins):
+            return free_pin, (1 if _is_ground_net(net.name) else -1)
+    return None
+
+
 def layout_group(
     group: Group, lib: Dict[str, dict], nets: List[NetInfo]
 ) -> GroupLayout:
@@ -304,6 +340,62 @@ def layout_group(
             demoted.add(sat.ref)
             continue
         wired = _wired_pins(order + [sat])
+
+        # Human EE convention: 2-pin decoupling caps and pull-up/pull-down
+        # resistors hanging off horizontal pins stand vertically (GND down,
+        # positive rails up) with their signal pin right on the horizontal
+        # rail (zero bends, collinear pins, aligned GND rail).
+        placed_vertical = False
+        if ox != 0 and oy == 0:
+            shunt = _shunt_power_vdir(sat, group, lib, nets)
+            if shunt is not None:
+                free_pin, vdir = shunt
+                vrot = _facing_rotation(free_pin, (0, vdir))
+                if vrot is not None and pin_outward(vrot, own_pin) == (0, -vdir):
+                    vpx, vpy = pin_position(0.0, 0.0, vrot, own_pin)
+                    rects_now = placed_rects(wired)
+                    hstubs: List[float] = [5.08, 7.62, 12.7]
+                    anchor_rect = rects_now.get(anchor.ref)
+                    if anchor_rect is not None:
+                        sat_local = rect(sat.ref, vrot, wired)
+                        lead_pad = -sat_local.x1 if ox > 0 else sat_local.x2
+                        anchor_edge = anchor_rect.x2 if ox > 0 else anchor_rect.x1
+                        edge_dist = (anchor_edge - ax) * ox
+                        if edge_dist + CLEARANCE + lead_pad > hstubs[-1]:
+                            clear_stub = snap(
+                                math.ceil(
+                                    (edge_dist + CLEARANCE + lead_pad) / 2.54 - 1e-9
+                                )
+                                * 2.54
+                            )
+                            if clear_stub <= 38.1:
+                                hstubs.append(clear_stub)
+                    for hstub in hstubs:
+                        own_x = snap(ax + ox * hstub)
+                        own_y = ay
+                        vx = snap(own_x - vpx)
+                        vy = snap(own_y - vpy)
+                        cand_rect = rect(sat.ref, vrot, wired).translated(vx, vy)
+                        if not free(cand_rect, wired):
+                            continue
+                        # Ensure the horizontal rail leg clears other placed members
+                        rail_rect = Rect(
+                            min(ax, own_x), ay - 0.1, max(ax, own_x), ay + 0.1
+                        )
+                        if any(
+                            rail_rect.intersects(r, CLEARANCE)
+                            for ref_k, r in rects_now.items()
+                            if ref_k != anchor.ref
+                        ):
+                            continue
+                        placed[sat.ref] = Placed(sat.ref, vx, vy, vrot)
+                        order.append(sat)
+                        placed_vertical = True
+                        break
+
+        if placed_vertical:
+            continue
+
         px, py = pin_position(0.0, 0.0, rot, own_pin)
         for stub in STUB_LENGTHS:
             x = snap(ax + ox * stub - px)
@@ -336,7 +428,7 @@ def layout_group(
         is dropped and the side is allocated again, since its hub label
         comes back and may move the edge.
         """
-        from .fanout import allocate_fan
+        from .fanout import allocate_fan, allocate_fan_bidirectional
 
         alive = [sat for sat, _ in fan_candidates]
         sides: Dict[Tuple[int, int], List[Tuple[Satellite, int]]] = {}
@@ -346,6 +438,7 @@ def layout_group(
         for side in sorted(sides):
             cands = sides[side]
             on_x = side[0] != 0
+            sign = side[0] if on_x else side[1]
             while True:
                 wired = _wired_pins(order + alive)
                 edge = _outer_edge(list(placed_rects(wired).values()), side)
@@ -358,6 +451,19 @@ def layout_group(
                 caps = [fan_cap(s.net, nets) for s, _ in cands]
                 slots = allocate_fan(points, sizes, side, edge, caps)
                 dropped = [c for c, slot in zip(cands, slots) if slot is None]
+                if dropped and len(points) >= 2:
+                    cross_vals = [p[1] if on_x else p[0] for p in points]
+                    if max(cross_vals) - min(cross_vals) >= 80.0:
+                        bi_slots = allocate_fan_bidirectional(
+                            points, sizes, side, edge, caps
+                        )
+                        if sum(s is not None for s in bi_slots) > sum(
+                            s is not None for s in slots
+                        ):
+                            slots = bi_slots
+                            dropped = [
+                                c for c, slot in zip(cands, slots) if slot is None
+                            ]
                 if not dropped:
                     break
                 for sat, _ in dropped:
@@ -374,14 +480,51 @@ def layout_group(
                 px, py = pin_position(0.0, 0.0, rot, own_pin)
                 x = snap(slot.pin_point[0] - px)
                 y = snap(slot.pin_point[1] - py)
-                if free(rect(sat.ref, rot, wired).translated(x, y), wired):
+                sat_r = rect(sat.ref, rot, wired)
+                if free(sat_r.translated(x, y), wired):
                     placed[sat.ref] = Placed(sat.ref, x, y, rot)
                     order.append(sat)
                     fan[sat.ref] = slot.path
                 else:
-                    logger.debug("Fan-out slot of %s collides; demoted", sat.ref)
-                    demoted.add(sat.ref)
-                    alive.remove(sat)
+                    # Straight (0-lane) fan slots land at edge + CLEARANCE, which
+                    # can collide when sat's collision rect extends inward past
+                    # own_pin (e.g. pin-label/padding overhang). Shift outward by
+                    # the overhang if it stays within the satellite's length cap.
+                    if on_x:
+                        overhang = (px - sat_r.x1) if sign > 0 else (sat_r.x2 - px)
+                    else:
+                        overhang = (py - sat_r.y1) if sign > 0 else (sat_r.y2 - py)
+                    extra = (
+                        math.ceil(max(overhang, 0.0) / GRID - 1e-9) * GRID
+                        if overhang > 1e-6
+                        else 0.0
+                    )
+                    placed_ext = False
+                    if extra > 0.0:
+                        new_pt = (
+                            (snap(slot.pin_point[0] + sign * extra), slot.pin_point[1])
+                            if on_x
+                            else (slot.pin_point[0], snap(slot.pin_point[1] + sign * extra))
+                        )
+                        new_path = slot.path[:-1] + (new_pt,)
+                        new_len = sum(
+                            abs(b[0] - a[0]) + abs(b[1] - a[1])
+                            for a, b in zip(new_path[:-1], new_path[1:])
+                        )
+                        nx = snap(new_pt[0] - px)
+                        ny = snap(new_pt[1] - py)
+                        if (
+                            new_len <= fan_cap(sat.net, nets) + 1e-6
+                            and free(sat_r.translated(nx, ny), wired)
+                        ):
+                            placed[sat.ref] = Placed(sat.ref, nx, ny, rot)
+                            order.append(sat)
+                            fan[sat.ref] = new_path
+                            placed_ext = True
+                    if not placed_ext:
+                        logger.debug("Fan-out slot of %s collides; demoted", sat.ref)
+                        demoted.add(sat.ref)
+                        alive.remove(sat)
         logger.info(
             "Fan-out placed %d of %d satellites on %s",
             len(fan),

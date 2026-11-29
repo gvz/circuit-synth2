@@ -352,11 +352,11 @@ def test_10_visual_validation_only(request):
         refs = {c.reference for c in components}
         assert "R1" in refs and "R2" in refs
 
-        # Check for hierarchical labels
+        # Check for net labels (local: a single-sheet design has no parent)
         with open(schematic_file, 'r') as f:
             sch_content = f.read()
 
-        net1_labels = sch_content.count('hierarchical_label "NET1"')
+        net1_labels = sch_content.count('(label "NET1"')
         assert net1_labels >= 2, (
             f"Expected at least 2 NET1 labels, found {net1_labels}"
         )

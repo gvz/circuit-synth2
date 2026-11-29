@@ -2,37 +2,63 @@
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from loguru import logger
 
 from .decorators import get_current_circuit
 from .net import Net
 
+if TYPE_CHECKING:
+    from .differential_pair import DifferentialBus
+
 _BUS_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 @dataclass(frozen=True)
 class BusRef:
-    """Identifies a net as member ``index`` of a bus of ``width`` nets."""
+    """Identifies a net as member ``index`` of a bus of ``width`` nets.
+
+    Vector buses have ``members=None`` and emit ``NAME[0..width-1]``.
+    Group buses (such as :class:`DifferentialBus`) supply explicit ``members``
+    and emit KiCad unnamed group-bus syntax ``{NET_A NET_B ...}`` so each
+    member preserves its exact net name (e.g. strictly ending in ``_P`` / ``_N``).
+    """
 
     name: str
     width: int
     index: int
+    members: Optional[Tuple[str, ...]] = None
 
     @property
     def label(self) -> str:
-        """KiCad bus label text, e.g. ``DATA[0..7]``."""
+        """KiCad bus label text, e.g. ``DATA[0..7]`` or ``{USB_P USB_N}``."""
+        if self.members is not None:
+            return "{" + " ".join(self.members) + "}"
         return f"{self.name}[0..{self.width - 1}]"
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain dict for JSON encoding."""
-        return {"name": self.name, "width": self.width, "index": self.index}
+        data: Dict[str, Any] = {
+            "name": self.name,
+            "width": self.width,
+            "index": self.index,
+        }
+        if self.members is not None:
+            data["members"] = list(self.members)
+        return data
 
     @staticmethod
     def from_dict(d: Dict[str, Any]) -> "BusRef":
         """Deserialize from the dict produced by :meth:`to_dict`."""
-        return BusRef(name=d["name"], width=d["width"], index=d["index"])
+        raw_members = d.get("members")
+        members = tuple(raw_members) if raw_members is not None else None
+        return BusRef(
+            name=d["name"],
+            width=d["width"],
+            index=d["index"],
+            members=members,
+        )
 
 
 def _check_member_names_free(name: str, width: int) -> None:
@@ -121,3 +147,29 @@ class Bus:
 
     def __repr__(self) -> str:
         return f"<Bus {self.label}>"
+
+    @classmethod
+    def differential(
+        cls,
+        name: str,
+        width: Optional[int] = None,
+        *,
+        lanes: Optional[Sequence[str]] = None,
+        impedance: Optional[float] = None,
+        trace_current: Optional[float] = None,
+        **properties: Any,
+    ) -> "DifferentialBus":
+        """Create a differential-pair bus whose legs strictly end in ``_P`` and ``_N``.
+
+        Delegates to :class:`~circuit_synth.core.differential_pair.DifferentialBus`.
+        """
+        from .differential_pair import DifferentialBus
+
+        return DifferentialBus(
+            name,
+            width,
+            lanes=lanes,
+            impedance=impedance,
+            trace_current=trace_current,
+            **properties,
+        )
