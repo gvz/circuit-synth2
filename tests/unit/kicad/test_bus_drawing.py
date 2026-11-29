@@ -372,3 +372,16 @@ def test_boundary_stubs_warn_and_keep_default_lead_when_blocked(caplog):
     lead = d.bus_segments[0]
     assert abs(lead[2] - lead[0]) == pytest.approx(bus_drawing._default_lead("D[0..3]"))
     assert any("D[0..3]" in r.getMessage() for r in caplog.records)
+
+
+def test_stub_run_ends_at_last_entry():
+    d = stub((0, 0), (1, 0), "D[0..2]", ["D0", "D1", "D2"])
+    run = d.bus_segments[1]
+    last = d.entries[-1]
+    assert (run[2], run[3]) == pytest.approx((last[0], last[1]))
+
+
+def test_stub_left_of_lead_is_one_pitch():
+    d, _ = bus_drawing.stub_left_of(100, 10, "{ADC}", ["A", "B"])
+    x1, y1, x2, y2 = d.bus_segments[0]
+    assert math.hypot(x2 - x1, y2 - y1) == pytest.approx(2.54)

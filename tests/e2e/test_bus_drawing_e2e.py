@@ -15,6 +15,7 @@ from typing import Callable, Dict, FrozenSet, List, Tuple
 
 import pytest
 
+from tests.e2e.bus_shape import bus_shape_problems
 from circuit_synth import Bus, Component, DifferentialBus, Net, circuit
 from circuit_synth.kicad.sch_gen import bus_drawing
 from circuit_synth.quality_assurance.schematic_eval.metrics import evaluate_schematic
@@ -164,6 +165,7 @@ def test_hierarchical_bus_is_drawn(tmp_path: Path, monkeypatch) -> None:
     assert _count(top_sch, "bus_entry") == 4
     assert _count(child_sch, "bus") >= 1
     assert _count(child_sch, "bus_entry") == 4
+    assert bus_shape_problems(child_sch) == []
 
     m = re.search(
         rf'\(hierarchical_label "D\[0\.\.3\]".*?\(at {_NUM} {_NUM}', child_sch, re.S

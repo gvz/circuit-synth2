@@ -137,7 +137,7 @@ def stub(
 
     The bus runs ``lead`` mm along ``outward`` (label at its far end, text
     pointing back over the lead), then turns 90 degrees (toward ``(-oy, ox)``)
-    for ``len(members) * 2.54 + 2.54`` mm. Entry *k* starts on that run at
+    for ``len(members) * 2.54`` mm, ending at the last entry. Entry *k* starts on that run at
     2.54 mm pitch and steps 2.54 x 2.54 mm in ``outward + turn``; a 2.54 mm
     member wire continues along ``outward`` and carries the member label.
     With no members only the lead segment and the bus label are produced.
@@ -161,7 +161,7 @@ def stub(
     n = len(members)
     if n:
         segments.append(
-            (cx, cy, snap(cx + px * (n + 1) * _PITCH), snap(cy + py * (n + 1) * _PITCH))
+            (cx, cy, snap(cx + px * n * _PITCH), snap(cy + py * n * _PITCH))
         )
     for k, name in enumerate(members):
         sx, sy = snap(cx + px * (k + 1) * _PITCH), snap(cy + py * (k + 1) * _PITCH)
@@ -243,14 +243,15 @@ def stub_left_of(
     top_y: float,
     bus_label: str,
     members: Sequence[str],
-    lead: Optional[float] = None,
+    lead: float = _PITCH,
 ) -> Tuple[BusDrawing, Rect]:
     """Place a child-side stub (bus running right) left of ``right_x``.
 
     The hierarchical label sits at the anchor pointing left (rotation 180),
     the bus runs right and turns down. The anchor is on the 2.54 mm pitch,
     chosen so the whole stub, its labels and the hierarchical label stay at
-    or left of ``right_x`` and at or below ``top_y``.
+    or left of ``right_x`` and at or below ``top_y``. ``lead`` defaults to one
+    pitch: the hierarchical label's text sits outside the bus.
 
     Returns:
         The drawing and its extent including the hierarchical label.
