@@ -533,22 +533,109 @@ def _pass_through() -> Callable:
     return top
 
 
-def test_pass_through_member_stays_on_the_bus(tmp_path: Path, monkeypatch) -> None:
+def _hier_points(sch: str, text: str) -> List[Tuple[float, float]]:
+    """Anchors of every hierarchical label ``text`` in ``sch``."""
+    return [
+        (round(float(m.group(1)), 2), round(float(m.group(2)), 2))
+        for m in re.finditer(
+            rf'\(hierarchical_label "{re.escape(text)}"\s+\(shape \w+\)\s+'
+            rf"\(at {_NUM} {_NUM}",
+            sch,
+        )
+    ]
+
+
+def _assert_shape_clean(project_dir: Path) -> None:
+    """Assert ``bus_shape_problems`` is empty on every sheet of the project."""
+    for path in sorted(project_dir.glob("*.kicad_sch")):
+        assert bus_shape_problems(path.read_text()) == [], path.name
+
+
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_pass_through_member_stays_on_the_bus(
+    tmp_path: Path, monkeypatch, draw_wires: bool
+) -> None:
     """A member with no pin on the middle sheet gets no entry or label there.
 
     KiCad 10 reports ``label_dangling`` for a member label on a sheet where
     no pin uses that member, even with a same-named partner label on the
-    sheet. So D2 passes through mid inside the bus only.
+    sheet. So D2 passes through mid inside the bus only. The mid sheet's
+    hierarchical label sits on the bus that leaves the leaf's sheet pin, and
+    D0 and D1 get one entry each on it.
     """
-    base, drawn = _both(tmp_path, monkeypatch, _pass_through, "pt")
+    base, drawn = _both(tmp_path, monkeypatch, _pass_through, "pt", draw_wires)
 
     mid_sch = (drawn / "mid.kicad_sch").read_text()
-    # Child-side stub and parent-side stub at the leaf pin: D0 and D1 each.
-    assert _count(mid_sch, "bus_entry") == 4
+    assert _count(mid_sch, "bus_entry") == 2
     assert '(label "D2"' not in mid_sch
+    (pin,) = _sheet_pin_points(mid_sch, "D[0..2]")
+    net = _bus_net_of(mid_sch, pin)
+    (hier,) = _hier_points(mid_sch, "D[0..2]")
+    assert any(_on_seg_pt(hier, s) for s in net), (hier, net)
+    assert all(any(_on_seg_pt(e, s) for s in net) for e in _entry_starts(mid_sch))
+    assert '(label "D[0..2]"' not in mid_sch
+    _assert_shape_clean(drawn)
 
     erc, nets = _kicad_check(drawn, "top")
     base_erc, base_nets = _kicad_check(base, "top")
+    assert erc == 0, erc
+    assert nets == base_nets
+
+
+def _row_pass_through() -> Callable:
+    """top -> mid -> leaf; on mid every member sits on one Conn_01x04 row."""
+
+    @circuit(name="leaf")
+    def leaf(data):
+        gnd = Net("GND_L")
+        for n in data:
+            r = Component(ref="R", value="1k", **R)
+            r[1] += n
+            r[2] += gnd
+
+    @circuit(name="mid")
+    def mid(data):
+        j = Component(ref="J", **CONN4)
+        for i, n in enumerate(data):
+            j[i + 1] += n
+        leaf(data)
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 4)
+        gnd = Net("GND_T")
+        for n in data:
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+        mid(data)
+
+    return top
+
+
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_row_pass_through_label_on_the_bus(
+    tmp_path: Path, monkeypatch, draw_wires: bool
+) -> None:
+    """Mid's members on one connector: its hierarchical label joins that net.
+
+    One entry per member, the hierarchical label and the leaf's sheet pin
+    on one bus net, a lead of at most 5.08 mm to the label.
+    """
+    base, drawn = _both(tmp_path, monkeypatch, _row_pass_through, "rpt", draw_wires)
+
+    mid_sch = (drawn / "mid.kicad_sch").read_text()
+    assert _count(mid_sch, "bus_entry") == 4
+    (pin,) = _sheet_pin_points(mid_sch, "D[0..3]")
+    net = _bus_net_of(mid_sch, pin)
+    (hier,) = _hier_points(mid_sch, "D[0..3]")
+    assert any(_on_seg_pt(hier, s) for s in net), (hier, net)
+    assert all(any(_on_seg_pt(e, s) for s in net) for e in _entry_starts(mid_sch))
+    assert sorted(_bus_segments(mid_sch)) == sorted(net)
+    _assert_shape_clean(drawn)
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
     assert erc == 0, erc
     assert nets == base_nets
 
@@ -1075,6 +1162,9 @@ def test_mixed_design_bus_geometry(
     assert _count(top_sch, "bus") > 0
     problems = _bus_geometry_problems(drawn)
     assert not problems, problems
+    # The hub row the far D[0..7] sheet pin cannot reach (draw_wires) ends in
+    # the bus label: a label join, no free bus end.
+    _assert_shape_clean(drawn)
 
     # The MCU's unused pins give the same ERC findings with and without buses.
     erc, nets = _kicad_check(drawn, "top")

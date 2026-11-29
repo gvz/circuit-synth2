@@ -2464,8 +2464,6 @@ class SchematicWriter:
             named: False writes no bus label at all (the bus is named
                 elsewhere on its net).
         """
-        from ..schematic.label_utils import calculate_hierarchical_label_justify
-
         data = self.schematic._data
         wires = data.setdefault("wires", [])
         for x1, y1, x2, y2 in drawing.bus_segments:
@@ -2508,22 +2506,37 @@ class SchematicWriter:
             return
         if hierarchical:
             # Point away from the bus: the opposite of the lead's direction.
-            ax, ay = drawing.anchor
-            rotation = bus_drawing.hierarchical_rotation(drawing)
-            data.setdefault("hierarchical_labels", []).append(
-                {
-                    "uuid": str(uuid_module.uuid4()),
-                    "position": {"x": ax, "y": ay},
-                    "text": drawing.bus_label.text,
-                    "rotation": rotation,
-                    "size": 1.27,
-                    "shape": "bidirectional",
-                    "justify": calculate_hierarchical_label_justify(rotation),
-                }
+            self._append_hierarchical_label(
+                bus_drawing.LabelSpec(
+                    drawing.bus_label.text,
+                    *drawing.anchor,
+                    bus_drawing.hierarchical_rotation(drawing),
+                )
             )
         else:
             lab = drawing.bus_label
             self._append_local_label(lab.text, lab.x, lab.y, lab.rotation)
+
+    def _append_hierarchical_label(self, lab: bus_drawing.LabelSpec) -> None:
+        """Write a bidirectional bus hierarchical label to the sheet's ``_data``.
+
+        Args:
+            lab: Anchor, text and rotation (the direction the label points
+                away from its bus).
+        """
+        from ..schematic.label_utils import calculate_hierarchical_label_justify
+
+        self.schematic._data.setdefault("hierarchical_labels", []).append(
+            {
+                "uuid": str(uuid_module.uuid4()),
+                "position": {"x": lab.x, "y": lab.y},
+                "text": lab.text,
+                "rotation": lab.rotation,
+                "size": 1.27,
+                "shape": "bidirectional",
+                "justify": calculate_hierarchical_label_justify(lab.rotation),
+            }
+        )
 
     def _bus_obstacles(
         self, exclude_refs: AbstractSet[str] = frozenset()
@@ -2655,6 +2668,12 @@ class SchematicWriter:
         a child sheet the hub row replaces the stub where it fits
         (:meth:`_try_bus_row`): its lead carries the other members' entries
         and the hierarchical label.
+
+        A pass-through sheet (the bus comes from the parent and goes on into
+        a child sheet here, :meth:`_pass_through_buses`) draws no separate
+        child stub: its hierarchical label ends a 2.54 mm lead on the bus
+        joined to the child's sheet pin (:meth:`_join_parent_bus`). A hub row
+        joined to no sheet pin carries its bus label at its lead end.
         """
         if not bus_drawing.ENABLED:
             self._add_bus_hierarchical_labels()
@@ -2662,16 +2681,29 @@ class SchematicWriter:
         rows: List[Tuple[str, FrozenSet[str], BusDrawing]] = []
         hub_rows: Dict[str, BusDrawing] = {}
         hier_rows: Set[str] = set()
+        through = self._pass_through_buses()
         if self.draw_wires:
-            rows, hub_rows, hier_rows = self._plan_bus_rows()
+            rows, hub_rows, hier_rows = self._plan_bus_rows(through)
         row_members: Dict[str, Set[str]] = {}
         for label, _, drawing in rows:
             row_members.setdefault(label, set()).update(
                 lab.text for lab in drawing.member_labels
             )
         pending = [drawing for _, _, drawing in rows]
-        self._add_deferred_parent_stubs(row_members, hub_rows, pending)
-        self._add_child_bus_stubs(row_members, hub_rows, pending, hier_rows)
+        hier_done, loose_hubs = self._add_deferred_parent_stubs(
+            row_members, hub_rows, pending, through
+        )
+        self._add_child_bus_stubs(
+            row_members, hub_rows, pending, hier_rows | hier_done, set(through)
+        )
+        for i, (label, refs, drawing) in enumerate(rows):
+            if drawing is hub_rows.get(label) and label in loose_hubs:
+                drawing = bus_drawing.label_at_lead_end(drawing)
+                rows[i] = (label, refs, drawing)
+                logger.info(
+                    f"Hub row of bus {label} is joined to no sheet pin; its bus "
+                    f"label moves to the lead end at {drawing.anchor} (label join)"
+                )
         for label, refs, drawing in rows:
             self._write_bus_drawing(drawing, hierarchical=label in hier_rows)
             logger.info(
@@ -2679,6 +2711,26 @@ class SchematicWriter:
                 f"{len(drawing.entries)} entries"
                 + (", hierarchical label at its lead" if label in hier_rows else "")
             )
+
+    def _pass_through_buses(self) -> Dict[str, BusRef]:
+        """Buses shared with the parent that also continue into a child sheet here.
+
+        Their hierarchical label is joined to the bus at the child's sheet
+        pin (:meth:`_join_parent_bus`), not drawn as a separate stub.
+
+        Returns:
+            Bus label -> bus, for each bus with a held-back child sheet pin.
+        """
+        child_pins = {
+            label
+            for stub_pins, _, _ in self._deferred_parent_stubs
+            for _, _, label, _ in stub_pins
+        }
+        return {
+            ref.label: ref
+            for ref in buses_shared_with_parent(self.circuit, self.all_subcircuits)
+            if ref.label in child_pins
+        }
 
     def _child_stub_members(
         self, ref: BusRef, row_members: Dict[str, Set[str]]
@@ -2715,6 +2767,7 @@ class SchematicWriter:
         hub_rows: Dict[str, BusDrawing],
         pending: Sequence[BusDrawing],
         hier_rows: AbstractSet[str] = frozenset(),
+        through: AbstractSet[str] = frozenset(),
     ) -> None:
         """Draw the stub carrying each bus this sheet shares with its parent.
 
@@ -2723,8 +2776,10 @@ class SchematicWriter:
                 at the stub for those).
             hub_rows: Bus label -> the hub's row drawing to route the stub to.
             pending: Row drawings not yet written to the sheet.
-            hier_rows: Bus labels whose hub row carries the hierarchical
-                label and the breakout itself: no stub for those.
+            hier_rows: Bus labels whose hierarchical label is drawn already
+                (at the hub row, or joined to a child sheet pin): no stub
+                for those.
+            through: Pass-through bus labels (a child sheet pin here).
         """
         buses = buses_shared_with_parent(self.circuit, self.all_subcircuits)
         if not buses:
@@ -2742,6 +2797,15 @@ class SchematicWriter:
             if ref.label in hier_rows:
                 continue
             members = self._child_stub_members(ref, row_members)
+            if (
+                not members
+                and hub_rows.get(ref.label) is None
+                and ref.label not in through
+            ):
+                logger.warning(
+                    f"Bus {ref.label} crosses into the parent but has neither "
+                    f"entries nor a child sheet pin here; drawing a bare stub"
+                )
             drawing, extent = stub_left_of(
                 right_x, top_y, self._bus_text(ref.label), members
             )
@@ -2759,19 +2823,31 @@ class SchematicWriter:
         row_members: Dict[str, Set[str]],
         hub_rows: Dict[str, BusDrawing],
         pending: Sequence[BusDrawing],
-    ) -> None:
+        through: Optional[Dict[str, BusRef]] = None,
+    ) -> Tuple[Set[str], Set[str]]:
         """Join the bus sheet pins :meth:`_add_subcircuit_sheets` held back.
 
         Per bus, the sheet pins (and, with ``draw_wires``, the hub row's lead
         end) are joined into one bus net by :meth:`_join_parent_bus`. A bus
         with a single sheet pin and no hub row gets a labelled stub, as
-        before. Members wired at a pin row get no entry here.
+        before, unless it is a pass-through bus (``through``): that one is
+        always joined, so its hierarchical label sits on the sheet pin's bus.
+        Members wired at a pin row get no entry here.
 
         Args:
             row_members: Bus label -> members wired at a pin row.
             hub_rows: Bus label -> the hub's row drawing.
             pending: Row drawings not yet written to the sheet.
+            through: Pass-through buses (:meth:`_pass_through_buses`).
+
+        Returns:
+            ``(hierarchical, loose hubs)``: the pass-through bus labels whose
+            hierarchical label was written here (no child stub for those),
+            and the bus labels whose hub row was joined to no sheet pin.
         """
+        through = through or {}
+        hier_done: Set[str] = set()
+        loose_hubs: Set[str] = set()
         deferred, self._deferred_parent_stubs = self._deferred_parent_stubs, []
         by_label: Dict[str, List[_ParentBusPin]] = {}
         for stub_pins, join_rects, outward in deferred:
@@ -2786,7 +2862,7 @@ class SchematicWriter:
         alone = {
             label
             for label, pins in by_label.items()
-            if len(pins) == 1 and hubs[label] is None
+            if len(pins) == 1 and hubs[label] is None and label not in through
         }
         # A bus with one sheet pin and nothing to join: today's stub, built per
         # sheet edge so the stubs of one edge nest (boundary_stubs).
@@ -2811,7 +2887,20 @@ class SchematicWriter:
                 members.extend(
                     m for m in pin.members if m not in wired and m not in members
                 )
-            self._join_parent_bus(label, pins, members, hubs[label], pending)
+            ref = through.get(label)
+            if ref is not None:
+                # Members crossing into the parent get their entry here too.
+                extra = self._child_stub_members(ref, row_members)
+                both = list(dict.fromkeys([*members, *extra]))
+                members = members_with_pins(ref, both, set(both))
+            hier, hub_joined = self._join_parent_bus(
+                label, pins, members, hubs[label], pending, through=ref is not None
+            )
+            if hier:
+                hier_done.add(label)
+            if hubs[label] is not None and not hub_joined:
+                loose_hubs.add(label)
+        return hier_done, loose_hubs
 
     def _write_sheet_pin_stubs(
         self,
@@ -2847,7 +2936,8 @@ class SchematicWriter:
         members: Sequence[str],
         hub: Optional[BusDrawing],
         pending: Sequence[BusDrawing],
-    ) -> None:
+        through: bool = False,
+    ) -> Tuple[bool, bool]:
         """Join one bus's sheet pins (and hub row) on this sheet with bus lines.
 
         Anchors (:func:`bus_drawing.join_bus`): the hub row's lead end
@@ -2862,12 +2952,23 @@ class SchematicWriter:
         way, as further bus nets with their own label (the shared label
         joins them); a sheet pin joined to nothing keeps a labelled stub.
 
+        With ``through`` (a pass-through sheet: the bus also comes from the
+        parent) the first anchor's 2.54 mm seed lead ends in the sheet's
+        hierarchical label instead (:func:`bus_drawing.join_bus` with
+        ``keep_seed``); it is drawn even when nothing else joins it, and the
+        first group gets no local label.
+
         Args:
             label: The bus label.
             pins: The bus's sheet pins on this sheet.
             members: Members to give entries here, in bus order.
             hub: The hub's row drawing (not yet written), or None.
             pending: Row drawings not yet written to the sheet.
+            through: Write the hierarchical label at the seed's end.
+
+        Returns:
+            ``(hierarchical label written, hub row joined)``. The hub row
+            counts as joined when its lead end carries a bus line.
         """
         text = self._bus_text(label)
         net = _bus_net(text)
@@ -2900,7 +3001,7 @@ class SchematicWriter:
                     f"({first[0]}, {first[1]}); keeping labelled stubs"
                 )
                 self._write_sheet_pin_stubs(pins, members, pending)
-                return
+                return False, False
             first = (*breakout.bus_segments[0][2:], first[2])
             obstacles.extend(
                 bus_drawing.drawing_rects(
@@ -2918,6 +3019,15 @@ class SchematicWriter:
             (first, None if hub is not None else pins[0]),
             *(((p.x, p.y, p.outward), p) for p in rest),
         ]
+        hier: Optional[bus_drawing.LabelSpec] = None
+        if through:
+            hier, seed = self._pass_through_label(
+                text, [a for a, _ in group], obstacles, fixed=breakout is not None
+            )
+            group.insert(0, group.pop(seed))
+            obstacles.append(bus_drawing.hierarchical_label_box(hier))
+        # Only the hub row's anchor has no sheet pin.
+        hub_entry = next((g for g in group if g[1] is None), None)
         if self.draw_wires:
             route = self._join_router(
                 net, [a for a, _ in group], hub, breakout, others, obstacles
@@ -2927,11 +3037,13 @@ class SchematicWriter:
         stubs: List[_ParentBusPin] = []
         stub_members: Sequence[str] = ()
         first_round = True
-        while len(group) > 1:
+        hub_joined = False
+        while len(group) > 1 or (first_round and hier is not None):
+            keep = first_round and hier is not None
             segments, failed, junctions = bus_drawing.join_bus(
-                [a for a, _ in group], route
+                [a for a, _ in group], route, keep_seed=keep
             )
-            if len(failed) == len(group) - 1:
+            if len(failed) == len(group) - 1 and not keep:
                 # Nothing reaches the first anchor: it is left out.
                 head = group[0][1]
                 if head is not None:
@@ -2948,8 +3060,16 @@ class SchematicWriter:
                 )
             self._write_bus_segments(segments)
             self._write_junctions(junctions)
-            if not (first_round and hub is not None):
+            if keep:
+                self._append_hierarchical_label(hier)
+                logger.info(
+                    f"Hierarchical label {label} joined to the bus at "
+                    f"({hier.x}, {hier.y})"
+                )
+            elif not (first_round and hub is not None):
                 self._label_longest(text, segments)
+            if hub_entry in group and group.index(hub_entry) not in failed:
+                hub_joined = True
             if not self.draw_wires:
                 obstacles.extend(bus_drawing.segment_rects(segments))
             logger.info(
@@ -2974,6 +3094,47 @@ class SchematicWriter:
                 f"({pin.x}, {pin.y}); it keeps a labelled stub"
             )
         self._write_sheet_pin_stubs(stubs, stub_members, pending)
+        return hier is not None, hub_joined
+
+    def _pass_through_label(
+        self,
+        text: str,
+        anchors: Sequence[Tuple[float, float, Tuple[int, int]]],
+        obstacles: Sequence[Rect],
+        fixed: bool,
+    ) -> Tuple[bus_drawing.LabelSpec, int]:
+        """Place a pass-through sheet's hierarchical label on a join's seed.
+
+        The label goes 2.54 mm out from an anchor, at the end of its seed
+        lead, pointing away from the bus. The first anchor whose label box
+        clears ``obstacles`` is chosen; with ``fixed`` (the entries hang on
+        the first anchor) only the first is tried.
+
+        Returns:
+            The label and the index in ``anchors`` of the anchor it sits on.
+        """
+        options = []
+        for x, y, (ox, oy) in anchors[:1] if fixed else anchors:
+            lab = bus_drawing.LabelSpec(
+                text,
+                snap(x + ox * 2.54),
+                snap(y + oy * 2.54),
+                bus_drawing.away_rotation((ox, oy)),
+            )
+            options.append(lab)
+            box = bus_drawing.hierarchical_label_box(lab)
+            if not any(box.intersects(o) for o in obstacles):
+                if len(options) > 1:
+                    logger.debug(
+                        f"Hierarchical label {text} moves to the seed of "
+                        f"anchor {len(options) - 1}: the first one is crowded"
+                    )
+                return lab, len(options) - 1
+        logger.warning(
+            f"Hierarchical label {text} at ({options[0].x}, {options[0].y}) "
+            f"touches another element"
+        )
+        return options[0], 0
 
     def _label_longest(self, text: str, segments: Sequence[Seg]) -> None:
         """Name a joined bus net: a local label mid-way along its longest line."""
@@ -3153,6 +3314,7 @@ class SchematicWriter:
 
     def _plan_bus_rows(
         self,
+        through: AbstractSet[str] = frozenset(),
     ) -> Tuple[
         List[Tuple[str, FrozenSet[str], BusDrawing]], Dict[str, BusDrawing], Set[str]
     ]:
@@ -3165,6 +3327,11 @@ class SchematicWriter:
         label (so none is wired already), and the drawing touches nothing
         (:meth:`_row_fits`). Its row pin labels are removed from the sheet;
         a candidate that does not fit keeps them and its stage 1 stub.
+
+        Args:
+            through: Pass-through bus labels (:meth:`_pass_through_buses`):
+                their row is a plain hub row; the hierarchical label joins
+                the bus at the child's sheet pin instead of the row's lead.
 
         Returns:
             ``(rows, hub rows, hierarchical)``: ``(bus label, group refs,
@@ -3202,7 +3369,11 @@ class SchematicWriter:
                 continue
             refs = frozenset({hub})
             found = self._try_bus_row(
-                label, refs, members, [d for _, _, d in rows], shared.get(label)
+                label,
+                refs,
+                members,
+                [d for _, _, d in rows],
+                None if label in through else shared.get(label),
             )
             if found is None:
                 continue

@@ -118,5 +118,6 @@ def test_child_stub_has_no_entry_for_pass_through_member(tmp_path: Path) -> None
 
     data = writer.schematic._data
     assert "D2" not in {lbl["text"] for lbl in data.get("labels", [])}
-    # Child-side stub and the stub at the leaf's sheet pin: D0 and D1 each.
-    assert len(data.get("bus_entries", [])) == 4
+    # One drawing joins the hierarchical label to the leaf's sheet pin:
+    # D0 and D1 get one entry each.
+    assert len(data.get("bus_entries", [])) == 2

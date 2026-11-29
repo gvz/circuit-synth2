@@ -1,5 +1,6 @@
 """Tests for bus stub geometry."""
 
+import dataclasses
 import math
 
 import pytest
@@ -671,3 +672,34 @@ def test_merge_collinear_keeps_t_points():
     assert (
         len(bus_drawing.merge_collinear([(0, 0, 2.54, 0), (2.54, 0, 2.54, 2.54)])) == 2
     )
+
+
+def test_join_bus_keep_seed_keeps_its_labelled_end():
+    # The seed's free end carries a label: it is never cut back and never a
+    # target; a join near it lands on the seed short of the end.
+    anchors = [(10.16, 20.32, (1, 0)), (12.7, 30.48, (0, -1))]
+    route = _l_route()
+    segments, failed, junctions = bus_drawing.join_bus(anchors, route, keep_seed=True)
+    assert failed == []
+    assert (10.16, 20.32, 12.7, 20.32) in segments
+    assert all(t != (12.7, 20.32) for _, t in route.calls)
+    assert junctions == [(11.43, 20.32)]
+    assert _connected(segments, anchors[0][:2], anchors[1][:2])
+
+
+def test_join_bus_keep_seed_single_anchor():
+    segments, failed, junctions = bus_drawing.join_bus(
+        [(0.0, 0.0, (1, 0))], _l_route(), keep_seed=True
+    )
+    assert segments == [(0.0, 0.0, 2.54, 0.0)]
+    assert failed == [] and junctions == []
+
+
+def test_label_at_lead_end_moves_bus_label():
+    d = stub(ANCHOR, (-1, 0), "D[0..3]", D4)
+    moved = bus_drawing.label_at_lead_end(d)
+    assert (moved.bus_label.x, moved.bus_label.y) == d.anchor
+    # Text points back over the lead, toward the turn.
+    assert moved.bus_label.rotation == 180.0
+    assert moved.bus_label.text == "D[0..3]"
+    assert dataclasses.replace(moved, bus_label=d.bus_label) == d

@@ -220,6 +220,15 @@ def hierarchical_label_rect(drawing: BusDrawing, rotation: float) -> Rect:
     ``rotation`` is the direction the label points away from the bus.
     """
     lab = LabelSpec(drawing.bus_label.text, *drawing.anchor, rotation)
+    return hierarchical_label_box(lab)
+
+
+def hierarchical_label_box(lab: LabelSpec) -> Rect:
+    """Estimated box of a hierarchical label (flag and text) described by ``lab``.
+
+    ``lab.rotation`` is the direction the label points away from the bus.
+    """
+    rotation = lab.rotation
     rect = _label_text_rect(lab)
     dx, dy = _ROTATION_DIR[float(rotation) % 360]
     shift_x, shift_y = dx * _HIER_FLAG, dy * _HIER_FLAG
@@ -252,6 +261,25 @@ def drawing_rects(
         labels.append(drawing.bus_label)
     rects.extend(_label_text_rect(lab) for lab in labels)
     return rects
+
+
+def away_rotation(outward: Tuple[int, int]) -> float:
+    """Rotation of a label pointing along ``outward`` (away from its bus)."""
+    return _LABEL_ROTATION[outward]
+
+
+def label_at_lead_end(drawing: BusDrawing) -> BusDrawing:
+    """``drawing`` with its bus label moved from the turn to the lead's free end.
+
+    The label sits at ``drawing.anchor`` (the start of the first bus
+    segment), its text pointing back over the lead. For a hub row whose
+    lead end is joined to nothing: the label then names the bus at that
+    end (a label join) instead of leaving it free.
+    """
+    (ax, ay), (cx, cy) = drawing.anchor, drawing.bus_segments[0][2:]
+    toward = ((cx > ax) - (cx < ax), (cy > ay) - (cy < ay))
+    label = LabelSpec(drawing.bus_label.text, ax, ay, _LABEL_ROTATION[toward])
+    return dataclasses.replace(drawing, bus_label=label)
 
 
 def stub_left_of(
@@ -787,7 +815,7 @@ def t_points(
 
 
 def join_bus(
-    anchors: Sequence[JoinAnchor], route: RouteFn
+    anchors: Sequence[JoinAnchor], route: RouteFn, keep_seed: bool = False
 ) -> Tuple[List[Seg], List[int], List[Tuple[float, float]]]:
     """Join bus end points (sheet pins, a row's lead end) into one bus net.
 
@@ -809,6 +837,9 @@ def join_bus(
             direction the bus leaves it.
         route: ``route(start, target)`` returns the path's segments or None.
             Every non-None path is used, so a stateful router may record it.
+        keep_seed: The seed's free end carries a label (a pass-through
+            sheet's hierarchical label): it is never cut back and never a
+            target; a join that would land on it lands 1.27 mm short of it.
 
     Returns:
         ``(segments, failed, junctions)``: the net's segments, the indices
@@ -828,6 +859,8 @@ def join_bus(
     # An anchor itself is no target: reaching it would run along its sheet
     # edge or back over its lead.
     ends = {_pt(x, y) for x, y, _ in anchors}
+    if keep_seed:
+        ends.add(seed[2:])
     joins: List[Tuple[float, float]] = []
     failed: List[int] = []
     for i, anchor in enumerate(anchors[1:], start=1):
@@ -835,7 +868,13 @@ def join_bus(
         start = lead[2:]
         targets: List[Tuple[float, float]] = []
         for seg in segments:
-            for p in (_pt(*seg[:2]), _pt(*seg[2:]), _closest_on(start, seg)):
+            near = _closest_on(start, seg)
+            if keep_seed and seg is segments[0] and near == seed[2:]:
+                near = _pt(
+                    near[0] - anchors[0][2][0] * _PITCH / 2,
+                    near[1] - anchors[0][2][1] * _PITCH / 2,
+                )
+            for p in (_pt(*seg[:2]), _pt(*seg[2:]), near):
                 if p not in targets and p not in ends:
                     targets.append(p)
         targets.sort(key=lambda t: abs(t[0] - start[0]) + abs(t[1] - start[1]))
@@ -851,7 +890,8 @@ def join_bus(
 
     # Cut the seed back to the farthest join when nothing reaches its end.
     free = seed[2:]
-    if not any(free in (s[:2], s[2:]) or _on_seg(free, s) for s in segments[1:]):
+    reached = any(free in (s[:2], s[2:]) or _on_seg(free, s) for s in segments[1:])
+    if not keep_seed and not reached:
         on_seed = [p for p in joins if _on_seg(p, seed)]
         if on_seed:
             far = max(on_seed, key=lambda p: abs(p[0] - seed[0]) + abs(p[1] - seed[1]))
