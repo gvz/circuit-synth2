@@ -987,6 +987,68 @@ def test_hub_row_with_gap_is_wired(tmp_path: Path, monkeypatch) -> None:
     assert nets == base_nets
 
 
+def _gap_row_wired() -> Callable:
+    """The brief's gap design: X's resistor sits in the child, on J1 pin 3."""
+
+    @circuit(name="child")
+    def child(data):
+        j = Component(ref="J", **CONN8)
+        j[1] += data[0]
+        j[2] += data[1]
+        j[4] += data[2]
+        x = Net("X")
+        gnd = Net("GND_C")
+        j[3] += x
+        r = Component(ref="R", value="1k", **R)
+        r[1] += x
+        r[2] += gnd
+        j[5] += gnd
+        j.no_connect(6, 7, 8)
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 3)
+        gnd = Net("GND_T")
+        for n in data:
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+        child(data)
+
+    return top
+
+
+def test_gap_pin_wired_to_child_resistor(tmp_path: Path, monkeypatch) -> None:
+    """Outcome pinned: the row falls back to the stub.
+
+    Local wiring puts R1 straight out from J1 pin 3, its wire ending on R1
+    12.7 mm out. The row offset clears that wire (bus line 17.78 mm out),
+    but the bus line then runs over R1's body, so the row does not fit and
+    the child keeps its stub with all three entries; the pins keep their
+    labels.
+    """
+    base, drawn = _both(tmp_path, monkeypatch, _gap_row_wired, "gapw", draw_wires=True)
+
+    sch = (drawn / "child.kicad_sch").read_text()
+    pins = _conn8_pins(sch)
+    members = {pins["1"], pins["2"], pins["4"]}
+    labelled = set()
+    for name in ("D0", "D1", "D2"):
+        labelled |= _label_points(sch, name) & members
+    assert labelled == members, "row wired: member pins lost their labels"
+    assert _count(sch, "bus_entry") == 3
+    # The wire J1.3 - R1 stays as local wiring drew it.
+    assert _wires_ending_at(sch, {pins["3"]}) == 1
+    hier_net = _bus_net_of(sch, _hier_at(sch, "D[0..2]"))
+    assert all(any(_on_seg_pt(e, s) for s in hier_net) for e in _entry_starts(sch))
+    assert bus_shape_problems(sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
 def _group_bus(name: str, members: Tuple[str, ...]) -> List[Net]:
     """Nets of an unnamed group bus ``{members...}`` (as DifferentialBus makes)."""
     nets = []

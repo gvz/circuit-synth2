@@ -476,3 +476,14 @@ def test_row_wiring_lead_length():
     d = bus_drawing.row_wiring(_pin_row(), "D[0..3]", offset=7.62, lead=2.54)
     lead = d.bus_segments[0]
     assert abs(lead[0] - lead[2]) + abs(lead[1] - lead[3]) == pytest.approx(2.54)
+
+
+def test_row_offset_clears_skipped_wire_reach():
+    base = bus_drawing.row_offset(["A"])
+    # A 10.16 mm wire on a skipped pin: its end plus 1.27 mm lies inside the
+    # member wire, before the entry band.
+    off = bus_drawing.row_offset(["A"], (), clear=10.16)
+    assert off > base
+    assert off - 2.54 >= 10.16 + 1.27
+    assert abs(off / 2.54 - round(off / 2.54)) < 1e-9
+    assert bus_drawing.row_offset(["A"], (), clear=0.0) == base

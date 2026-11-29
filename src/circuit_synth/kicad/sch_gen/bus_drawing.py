@@ -416,13 +416,16 @@ def best_side(pins: Sequence[RowPin]) -> List[RowPin]:
     return list(by_side[min(by_side, key=rank)])
 
 
-def row_offset(members: Sequence[str], skipped: Sequence[str] = ()) -> float:
+def row_offset(
+    members: Sequence[str], skipped: Sequence[str] = (), clear: float = 0.0
+) -> float:
     """Distance from a pin row to its bus line: entry plus longest label.
 
     The member wire (``offset - 2.54`` mm) holds the longest member label,
-    and the longest ``skipped`` label (pin labels of non-member pins between
-    the row's first and last pin, which the bus passes), with at least
-    1.27 mm to spare; the result is a multiple of 2.54 mm.
+    the longest ``skipped`` label (pin labels of non-member pins between
+    the row's first and last pin, which the bus passes) and ``clear`` mm
+    (how far wires on those pins reach outward), with at least 1.27 mm to
+    spare; the result is a multiple of 2.54 mm.
     """
     widest = max(
         (
@@ -431,7 +434,7 @@ def row_offset(members: Sequence[str], skipped: Sequence[str] = ()) -> float:
         ),
         default=0.0,
     )
-    return _ceil_pitch(widest + 1.27) + _PITCH
+    return _ceil_pitch(max(widest, clear) + 1.27) + _PITCH
 
 
 def breakout_on_lead(drawing: BusDrawing, members: Sequence[str]) -> BusDrawing:

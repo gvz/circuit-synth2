@@ -124,6 +124,11 @@ from .local_wiring.layout import Placed
 from .local_wiring.router import Router, Segment, WiringResult
 
 
+#: Wires on a skipped row pin reaching further out than this (mm) are not
+#: cleared by the row's bus offset (:meth:`SchematicWriter._skipped_wire_reach`).
+_MAX_SKIP_REACH: float = 25.4
+
+
 def _bus_net(label: str) -> str:
     """Pseudo-net name a bus's segments carry in a :class:`Router`."""
     return f"bus:{label}"
@@ -2924,7 +2929,10 @@ class SchematicWriter:
             )
             return None
         skipped = self._skipped_row_labels(refs, pins)
-        offset = bus_drawing.row_offset([net for net, _, _, _ in row], skipped)
+        reach = self._skipped_wire_reach(refs, pins)
+        offset = bus_drawing.row_offset(
+            [net for net, _, _, _ in row], skipped, clear=reach
+        )
         on_row = {net for net, _, _, _ in row}
         rest = [m for m in members if m not in on_row]
         text = self._bus_text(label)
@@ -2989,6 +2997,78 @@ class SchematicWriter:
             if on_line and inside:
                 texts.append(lab.text)
         return texts
+
+    def _skipped_wire_reach(
+        self,
+        refs: AbstractSet[str],
+        row: Sequence[Tuple[str, str, str, float, float, Tuple[int, int]]],
+    ) -> float:
+        """How far wires on the row's skipped pins reach outward, in mm.
+
+        Skipped pins are the other pins of ``refs`` on the row's line,
+        strictly between its first and last pin. From each, the drawn wires
+        joined to it end to end are followed; the reach is the largest
+        distance of any of their points beyond the row line, along the
+        row's outward direction. A wire network reaching further than
+        :data:`_MAX_SKIP_REACH` is not cleared (0 is counted for it): the
+        row's bus would end up far from the pins, and :meth:`_row_fits`
+        rejects the crossing instead.
+
+        Args:
+            refs: The row's component(s).
+            row: ``(ref, pin number, net, x, y, outward)`` per row pin.
+        """
+        ox, oy = row[0][5]
+        across = row[0][3] if ox else row[0][4]
+        along = [p[4] if ox else p[3] for p in row]
+        lo, hi = min(along), max(along)
+        in_row = {(p[0], p[1]) for p in row}
+        starts: List[Tuple[float, float]] = []
+        for ref in refs:
+            comp = self.component_manager.find_component(ref)
+            lib_data = SymbolLibCache.get_symbol_data(comp.lib_id) if comp else None
+            for pin in (lib_data or {}).get("pins", []):
+                if (ref, str(pin.get("number"))) in in_row:
+                    continue
+                x, y = pin_position(
+                    comp.position.x, comp.position.y, comp.rotation, pin
+                )
+                on_line = abs((x if ox else y) - across) < 1e-4
+                inside = lo + 1e-4 < (y if ox else x) < hi - 1e-4
+                if on_line and inside:
+                    starts.append((round(x, 2), round(y, 2)))
+        if not starts:
+            return 0.0
+        segs = []
+        for wire in self.schematic._data.get("wires", []):
+            if wire.get("wire_type") == "bus":
+                continue
+            pts = [
+                (round(float(p["x"]), 2), round(float(p["y"]), 2))
+                for p in wire.get("points", [])
+            ]
+            segs.extend(zip(pts, pts[1:]))
+        reach = 0.0
+        for start in starts:
+            seen = {start}
+            todo = [start]
+            far = 0.0
+            while todo:
+                p = todo.pop()
+                far = max(far, (p[0] - across) * ox + (p[1] - across) * oy)
+                for a, b in segs:
+                    for q, r in ((a, b), (b, a)):
+                        if q == p and r not in seen:
+                            seen.add(r)
+                            todo.append(r)
+            if far > _MAX_SKIP_REACH:
+                logger.debug(
+                    f"Wire on skipped pin at {start} reaches {far} mm out; "
+                    f"not cleared by the row offset"
+                )
+                continue
+            reach = max(reach, far)
+        return reach
 
     def _take_pin_labels(
         self, keys: Sequence[Tuple[str, str]]
