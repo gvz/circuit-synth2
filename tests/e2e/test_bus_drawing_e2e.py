@@ -285,3 +285,54 @@ def test_wide_bus_stays_in_frame(tmp_path: Path, monkeypatch) -> None:
         report = evaluate_schematic(drawn / f"{name}.kicad_sch", run_erc_check=False)
         assert report.tier0.out_of_frame_count == 0, (name, report.tier0)
         assert report.tier0.off_grid_count == 0, (name, report.tier0)
+
+
+def _pass_through() -> Callable:
+    """top -> mid -> leaf; mid uses only D1, D0 and D2 pass through to leaf."""
+
+    @circuit(name="leaf")
+    def leaf(data):
+        gnd = Net("GND_L")
+        for n in data:
+            r = Component(ref="R", value="1k", **R)
+            r[1] += n
+            r[2] += gnd
+
+    @circuit(name="mid")
+    def mid(data):
+        r = Component(ref="R", value="4k7", **R)
+        r[1] += data[1]
+        r[2] += data[0]
+        leaf(data)
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 3)
+        gnd = Net("GND_T")
+        for n in data:
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+        mid(data)
+
+    return top
+
+
+def test_pass_through_member_stays_on_the_bus(tmp_path: Path, monkeypatch) -> None:
+    """A member with no pin on the middle sheet gets no entry or label there.
+
+    KiCad 10 reports ``label_dangling`` for a member label on a sheet where
+    no pin uses that member, even with a same-named partner label on the
+    sheet. So D2 passes through mid inside the bus only.
+    """
+    base, drawn = _both(tmp_path, monkeypatch, _pass_through, "pt")
+
+    mid_sch = (drawn / "mid.kicad_sch").read_text()
+    # Child-side stub and parent-side stub at the leaf pin: D0 and D1 each.
+    assert _count(mid_sch, "bus_entry") == 4
+    assert '(label "D2"' not in mid_sch
+
+    erc, nets = _kicad_check(drawn, "top")
+    base_erc, base_nets = _kicad_check(base, "top")
+    assert erc == 0, erc
+    assert nets == base_nets
