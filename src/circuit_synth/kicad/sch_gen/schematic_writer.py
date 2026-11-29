@@ -112,6 +112,7 @@ from .bus_drawing import (
     BusDrawing,
     Seg,
     boundary_stubs,
+    facing_side,
     members_with_pins,
     stub_left_of,
 )
@@ -127,6 +128,38 @@ from .local_wiring.router import Router, Segment, WiringResult
 #: Wires on a skipped row pin reaching further out than this (mm) are not
 #: cleared by the row's bus offset (:meth:`SchematicWriter._skipped_wire_reach`).
 _MAX_SKIP_REACH: float = 25.4
+
+
+#: Bus sheet pin: ``(x, y, bus label, members)``.
+StubPin = Tuple[float, float, str, List[str]]
+
+
+@dataclasses.dataclass
+class _SheetPlan:
+    """Where one child sheet symbol goes and which pins it gets."""
+
+    child_info: dict
+    child_nets: List[object]
+    #: Shared net names, before collapsing bus members into bus pins.
+    pin_list: List[str]
+    #: Bus label -> (bus, crossing member names).
+    bus_pins: Dict[str, Tuple[object, List[str]]]
+    cx: float
+    cy: float
+    width: float
+    height: float
+    sheet_x: float
+    sheet_y: float
+
+    @property
+    def rect(self) -> Rect:
+        """The sheet symbol's box."""
+        return Rect(
+            self.sheet_x,
+            self.sheet_y,
+            self.sheet_x + self.width,
+            self.sheet_y + self.height,
+        )
 
 
 def _bus_net(label: str) -> str:
@@ -382,9 +415,9 @@ class SchematicWriter:
         self._pin_labels: Dict[Tuple[str, str], Label] = {}
         self._component_labels: Dict[str, List[Label]] = {}
         # Parent-side bus stubs held back for stage 2 (draw_wires only):
-        # (stub pins, obstacle rects) per child sheet.
+        # (stub pins, obstacle rects, outward) per child sheet edge.
         self._deferred_parent_stubs: List[
-            Tuple[List[Tuple[float, float, str, List[str]]], List[Rect]]
+            Tuple[List[StubPin], List[Rect], Tuple[int, int]]
         ] = []
 
         # Create KiCad API Schematic object using create() factory method
@@ -2718,7 +2751,7 @@ class SchematicWriter:
         """
         deferred, self._deferred_parent_stubs = self._deferred_parent_stubs, []
         extra = [r for d in pending for r in bus_drawing.drawing_rects(d)]
-        for stub_pins, join_rects in deferred:
+        for stub_pins, join_rects, outward in deferred:
             pins = [
                 (
                     x,
@@ -2728,7 +2761,7 @@ class SchematicWriter:
                 )
                 for x, y, label, members in stub_pins
             ]
-            keyed = self._sheet_pin_stubs(pins, [*join_rects, *extra])
+            keyed = self._sheet_pin_stubs(pins, [*join_rects, *extra], outward)
             drawings = [drawing for _, drawing in keyed]
             for i, (label, drawing) in enumerate(keyed):
                 others = [*pending, *drawings[:i], *drawings[i + 1 :]]
@@ -2745,6 +2778,7 @@ class SchematicWriter:
         self,
         pins: Sequence[Tuple[float, float, str, Sequence[str]]],
         extra_obstacles: Sequence[Rect] = (),
+        outward: Tuple[int, int] = (1, 0),
     ) -> List[Tuple[str, BusDrawing]]:
         """Build the stubs leaving one sheet symbol's bus pins (not written).
 
@@ -2756,9 +2790,11 @@ class SchematicWriter:
 
         Args:
             pins: ``(x, y, bus label, members)`` per bus sheet pin, all on
-                the right edge of one sheet symbol.
+                one edge of one sheet symbol.
             extra_obstacles: Further boxes (e.g. sibling-join labels and
                 drawings not on the sheet yet).
+            outward: Direction the stubs leave that edge: ``(1, 0)`` for
+                the right edge, ``(-1, 0)`` for the left.
 
         Returns:
             ``(bus label, drawing)`` per pin, in the order of ``pins``.
@@ -2781,6 +2817,7 @@ class SchematicWriter:
         drawings = boundary_stubs(
             [(x, y, self._bus_text(label), members) for x, y, label, members in pins],
             obstacles,
+            outward=outward,
         )
         return [(pin[2], drawing) for pin, drawing in zip(pins, drawings)]
 
@@ -2847,7 +2884,7 @@ class SchematicWriter:
         boundary = set(shared)
         boundary.update(
             label
-            for stub_pins, _ in self._deferred_parent_stubs
+            for stub_pins, _, _ in self._deferred_parent_stubs
             for _, _, label, _ in stub_pins
         )
         rows: List[Tuple[str, FrozenSet[str], BusDrawing]] = []
@@ -3360,47 +3397,21 @@ class SchematicWriter:
             len(self.circuit.child_instances),
         )
 
-        for child_info in self.circuit.child_instances:
+        plans = [
+            self._sheet_plan(child_info) for child_info in self.circuit.child_instances
+        ]
+        sides = self._bus_pin_sides(plans)
+        for plan, bus_side in zip(plans, sides):
+            child_info = plan.child_info
             sub_name = child_info["sub_name"]
             usage_label = child_info["instance_label"]
-
-            child_circ = self.all_subcircuits[sub_name]
-
-            # Sheet pins: nets shared between this circuit and the child (single
-            # source of truth, also used for the child's bus hierarchical labels)
-            pin_list = shared_net_names(
-                self.circuit, child_info, self.all_subcircuits
+            pin_list, child_nets, bus_pins = (
+                plan.pin_list,
+                plan.child_nets,
+                plan.bus_pins,
             )
-            child_nets = (
-                child_circ.nets.values()
-                if isinstance(child_circ.nets, dict)
-                else child_circ.nets
-            )
-
-            # Bus label -> (bus, crossing member names), for the parent stubs.
-            bus_pins: Dict[str, Tuple[object, List[str]]] = {}
-            if bus_drawing.ENABLED:
-                for net in child_nets:
-                    bus = getattr(net, "bus", None)
-                    if bus is not None and net.name in pin_list:
-                        bus_pins.setdefault(bus.label, (bus, []))[1].append(net.name)
-
-            # Use pre-calculated position and size from placement
-            # These were set by _place_components() text-flow algorithm
-            cx = child_info.get("x", 50.0)
-            cy = child_info.get("y", 50.0)
-            width = child_info.get("sheet_width", child_info.get("width", 30.0))
-            height = child_info.get("sheet_height", child_info.get("height", 30.0))
-            if bus_pins:
-                # A bus stub starts on the sheet's right edge: keep that edge on
-                # the 1.27 mm grid so the stub and its entries are too.
-                width = round(math.ceil(width / 1.27 - 1e-9) * 1.27, 4)
-
-            # Calculate sheet position (upper-left corner) and snap to grid
-            # KiCad uses 50mil (1.27mm) grid
-            grid_size = 1.27
-            sheet_x = round((cx - (width / 2)) / grid_size) * grid_size
-            sheet_y = round((cy - (height / 2)) / grid_size) * grid_size
+            cx, cy, width, height = plan.cx, plan.cy, plan.width, plan.height
+            sheet_x, sheet_y = plan.sheet_x, plan.sheet_y
 
             # Create sheet using the API
             sheet = Sheet(
@@ -3429,26 +3440,32 @@ class SchematicWriter:
                     [n for n in pin_list if n in globally_shared], child_nets
                 )
             )
-            stub_pins: List[Tuple[float, float, str, List[str]]] = []
+            # Edge (1 right, -1 left) -> bus sheet pins on it.
+            stub_pins: Dict[int, List[StubPin]] = {1: [], -1: []}
             join_label_rects: List[object] = []
+            left_pins: Set[str] = set()
             pin_list = collapse_bus_pins(pin_list, child_nets)
-            for i, net_name in enumerate(pin_list):
+            for net_name, side, i in self._edge_pin_order(pin_list, bus_side):
                 # Ensure pin positions are grid-aligned
-                pin_x = sheet_right  # Place pins on right edge of sheet
+                pin_x = sheet_right if side == 1 else sheet_x
                 pin_y = round((start_y + (i * pin_spacing)) / grid_size) * grid_size
 
-                # Create sheet pin
+                # Create sheet pin (a right-edge pin sits 1.27 mm inside the
+                # edge; KiCad snaps it onto the edge)
                 sheet_pin = SheetPin(
                     uuid=str(uuid_module.uuid4()),
                     name=self._bus_text(net_name),
-                    position=Point(pin_x - 1.27, pin_y),
+                    position=Point(pin_x - 1.27 if side == 1 else pin_x, pin_y),
                     # pin_type defaults to BIDIRECTIONAL
                     # size defaults to 1.27
                 )
+                if side == -1:
+                    left_pins.add(sheet_pin.uuid)
 
                 sheet.pins.append(sheet_pin)
                 logger.debug(
                     f"Created sheet pin '{net_name}' at position ({pin_x}, {pin_y})"
+                    f" on the {'right' if side == 1 else 'left'} edge"
                 )
 
                 # A sheet pin alone does not connect to a *sibling* sheet's
@@ -3480,7 +3497,7 @@ class SchematicWriter:
                         names,
                         self._pinned_net_names(include_child_sheets=False),
                     )
-                    stub_pins.append((pin_x, pin_y, net_name, members))
+                    stub_pins[side].append((pin_x, pin_y, net_name, members))
                     continue
                 if net_name in join_names:
                     join_label_rects.append(
@@ -3516,18 +3533,26 @@ class SchematicWriter:
                             }
                         )
 
-            if self.draw_wires and stub_pins:
-                # Stage 2 drops the members wired at a pin row from these
-                # stubs and routes them, so they are drawn in _add_bus_drawings.
-                self._deferred_parent_stubs.append((stub_pins, join_label_rects))
-                stub_pins = []
-            for _, drawing in self._sheet_pin_stubs(stub_pins, join_label_rects):
-                self._write_bus_drawing(drawing, hierarchical=False)
-                logger.info(
-                    f"Drew bus stub {drawing.bus_label.text} at sheet pin "
-                    f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
-                    f"{len(drawing.entries)} entries"
-                )
+            for side, edge_pins in stub_pins.items():
+                if not edge_pins:
+                    continue
+                if self.draw_wires:
+                    # Stage 2 drops the members wired at a pin row from these
+                    # stubs and routes them, so they are drawn in
+                    # _add_bus_drawings.
+                    self._deferred_parent_stubs.append(
+                        (edge_pins, join_label_rects, (side, 0))
+                    )
+                    continue
+                for _, drawing in self._sheet_pin_stubs(
+                    edge_pins, join_label_rects, (side, 0)
+                ):
+                    self._write_bus_drawing(drawing, hierarchical=False)
+                    logger.info(
+                        f"Drew bus stub {drawing.bus_label.text} at sheet pin "
+                        f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
+                        f"{len(drawing.entries)} entries"
+                    )
 
             # Add sheet to schematic _data directly to bypass kicad-sch-api methods
             if not hasattr(self.schematic, "_data"):
@@ -3556,6 +3581,11 @@ class SchematicWriter:
                                 else pin.pin_type
                             ),
                             "size": pin.size,
+                            **(
+                                {"rotation": 180, "justify": "left"}
+                                if pin.uuid in left_pins
+                                else {}
+                            ),
                         }
                         for pin in sheet.pins
                     ],
@@ -3601,6 +3631,151 @@ class SchematicWriter:
             logger.debug(f"  Current hierarchical path: {self.hierarchical_path}")
             logger.debug(f"  Stored mapping: {sub_name} -> {sheet.uuid}")
             logger.debug(f"  Added sheet '{usage_label}' with {len(pin_list)} pins")
+
+    def _sheet_plan(self, child_info: dict) -> _SheetPlan:
+        """Place one child sheet symbol and collect its pin nets.
+
+        Args:
+            child_info: One entry of ``self.circuit.child_instances``.
+
+        Returns:
+            The sheet's box (snapped to the 1.27 mm grid), its shared nets and
+            its bus pins.
+        """
+        child_circ = self.all_subcircuits[child_info["sub_name"]]
+
+        # Sheet pins: nets shared between this circuit and the child (single
+        # source of truth, also used for the child's bus hierarchical labels)
+        pin_list = shared_net_names(self.circuit, child_info, self.all_subcircuits)
+        child_nets = list(
+            child_circ.nets.values()
+            if isinstance(child_circ.nets, dict)
+            else child_circ.nets
+        )
+
+        # Bus label -> (bus, crossing member names), for the parent stubs.
+        bus_pins: Dict[str, Tuple[object, List[str]]] = {}
+        if bus_drawing.ENABLED:
+            for net in child_nets:
+                bus = getattr(net, "bus", None)
+                if bus is not None and net.name in pin_list:
+                    bus_pins.setdefault(bus.label, (bus, []))[1].append(net.name)
+
+        # Use pre-calculated position and size from placement
+        # These were set by _place_components() text-flow algorithm
+        cx = child_info.get("x", 50.0)
+        cy = child_info.get("y", 50.0)
+        width = child_info.get("sheet_width", child_info.get("width", 30.0))
+        height = child_info.get("sheet_height", child_info.get("height", 30.0))
+        if bus_pins:
+            # A bus stub starts on a sheet edge: keep both edges on the
+            # 1.27 mm grid so the stub and its entries are too.
+            width = round(math.ceil(width / 1.27 - 1e-9) * 1.27, 4)
+
+        # Calculate sheet position (upper-left corner) and snap to grid
+        # KiCad uses 50mil (1.27mm) grid
+        grid_size = 1.27
+        sheet_x = round((cx - (width / 2)) / grid_size) * grid_size
+        sheet_y = round((cy - (height / 2)) / grid_size) * grid_size
+        return _SheetPlan(
+            child_info,
+            child_nets,
+            pin_list,
+            bus_pins,
+            cx,
+            cy,
+            width,
+            height,
+            sheet_x,
+            sheet_y,
+        )
+
+    def _bus_pin_sides(
+        self, plans: Sequence[_SheetPlan]
+    ) -> List[Dict[str, Tuple[int, float]]]:
+        """Pick the edge of each bus sheet pin: the one facing its partners.
+
+        The partners of a bus pin on one sheet are the other sheets with a
+        pin for that bus and the components on this sheet holding member pins
+        of it (their symbol box with label margins, the keepout of
+        :meth:`_bus_obstacles`).
+
+        Args:
+            plans: All child sheets of this circuit.
+
+        Returns:
+            Per plan, bus label -> ``(edge, sort y)``: ``edge`` from
+            :func:`bus_drawing.facing_side`, ``sort y`` the mean vertical
+            centre of the partners (the sheet's own centre when it has none).
+        """
+        sides: List[Dict[str, Tuple[int, float]]] = [{} for _ in plans]
+        if not any(plan.bus_pins for plan in plans):
+            return sides
+        keepouts = self._bus_obstacles()[1]
+        nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        holders: Dict[str, Set[str]] = {}
+        for net in nets:
+            bus = getattr(net, "bus", None)
+            if bus is None:
+                continue
+            for ref, _ in getattr(net, "connections", None) or []:
+                if ref in keepouts:
+                    holders.setdefault(bus.label, set()).add(ref)
+        for i, plan in enumerate(plans):
+            own = plan.rect
+            for label in plan.bus_pins:
+                partners = [
+                    other.rect
+                    for j, other in enumerate(plans)
+                    if j != i and label in other.bus_pins
+                ]
+                partners.extend(keepouts[ref] for ref in sorted(holders.get(label, ())))
+                side = facing_side(own, partners)
+                sort_y = (
+                    sum((r.y1 + r.y2) / 2 for r in partners) / len(partners)
+                    if partners
+                    else (own.y1 + own.y2) / 2
+                )
+                sides[i][label] = (side, sort_y)
+                logger.debug(
+                    f"Bus sheet pin {label} on sheet "
+                    f"{plan.child_info['instance_label']}: "
+                    f"{'right' if side == 1 else 'left'} edge, "
+                    f"{len(partners)} partners"
+                )
+        return sides
+
+    @staticmethod
+    def _edge_pin_order(
+        pin_list: Sequence[str], bus_side: Dict[str, Tuple[int, float]]
+    ) -> List[Tuple[str, int, int]]:
+        """Order the pins of one sheet symbol on its two edges.
+
+        The right edge gets the non-bus pins in ``pin_list`` order, then the
+        right-facing bus pins; the left edge the left-facing bus pins. Bus
+        pins on an edge are sorted by their partners' mean vertical centre.
+
+        Args:
+            pin_list: Pin names (bus members collapsed into bus pins).
+            bus_side: Bus label -> ``(edge, sort y)`` (:meth:`_bus_pin_sides`).
+
+        Returns:
+            ``(pin name, edge, index on that edge)`` per pin.
+        """
+
+        def bus_pins_on(edge: int) -> List[str]:
+            names = [n for n in pin_list if n in bus_side and bus_side[n][0] == edge]
+            return sorted(names, key=lambda n: bus_side[n][1])
+
+        right = [n for n in pin_list if n not in bus_side] + bus_pins_on(1)
+        left = bus_pins_on(-1)
+        return [(n, 1, i) for i, n in enumerate(right)] + [
+            (n, -1, i) for i, n in enumerate(left)
+        ]
 
     def _create_component_units(
         self, component_labels: Dict[str, List[Label]]

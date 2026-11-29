@@ -487,3 +487,37 @@ def test_row_offset_clears_skipped_wire_reach():
     assert off - 2.54 >= 10.16 + 1.27
     assert abs(off / 2.54 - round(off / 2.54)) < 1e-9
     assert bus_drawing.row_offset(["A"], (), clear=0.0) == base
+
+
+def test_facing_side():
+    own = _rect(50, 0, 70, 20)
+    left = _rect(0, 0, 20, 20)
+    right = _rect(100, 50, 120, 60)
+    assert bus_drawing.facing_side(own, [left]) == -1
+    assert bus_drawing.facing_side(own, [right]) == 1
+    assert bus_drawing.facing_side(own, [left, right]) == 1
+    assert bus_drawing.facing_side(own, []) == 1
+    # Same horizontal centre is a tie: right.
+    assert bus_drawing.facing_side(own, [_rect(55, 40, 65, 50)]) == 1
+
+
+def test_boundary_stubs_leave_left():
+    pins = [(0.0, 0.0, "D[0..1]", ["D0", "D1"])]
+    (d,) = bus_drawing.boundary_stubs(pins, [], outward=(-1, 0))
+    for x1, _, x2, _ in (*d.bus_segments, *d.member_wires):
+        assert x1 <= 0 and x2 <= 0
+    for ax, _, sx, _ in d.entries:
+        assert ax <= 0 and ax + sx <= 0
+    assert d.anchor == (0.0, 0.0)
+
+
+def test_boundary_stubs_left_nest_without_touching():
+    edge = 0.0
+    pins = [
+        (edge, 22.86, "A[0..3]", ["A0", "A1", "A2", "A3"]),
+        (edge, 25.4, "B[0..1]", ["B0", "B1"]),
+    ]
+    upper, lower = bus_drawing.boundary_stubs(pins, [], outward=(-1, 0))
+    a = bus_drawing.drawing_rects(upper)
+    b = bus_drawing.drawing_rects(lower)
+    assert not any(r.intersects(o) for r in a for o in b)

@@ -1132,3 +1132,116 @@ def test_single_member_side_falls_back(tmp_path: Path, monkeypatch) -> None:
     _, base_nets = _kicad_check(base, "top")
     assert erc == 0
     assert nets == base_nets
+
+
+def _sheet_symbols(sch: str) -> List[dict]:
+    """Sheet symbols of ``sch``: box and ``(name, x, y, rotation, justify)`` per pin."""
+    sheets = []
+    for block in re.split(r"\n\t\(", sch):
+        if not block.startswith("sheet\n"):
+            continue
+        at = re.search(rf"\n\t\t\(at {_NUM} {_NUM}\)", block)
+        size = re.search(rf"\n\t\t\(size {_NUM} {_NUM}\)", block)
+        pins = [
+            (
+                m.group(1),
+                float(m.group(2)),
+                float(m.group(3)),
+                float(m.group(4)),
+                m.group(5),
+            )
+            for m in re.finditer(
+                rf'\n\t\t\(pin "([^"]+)" \w+\s+\(at {_NUM} {_NUM} {_NUM}\)'
+                r"(?:(?!\n\t\t\().)*?\(justify (\w+)\)",
+                block,
+                re.S,
+            )
+        ]
+        x, y = float(at.group(1)), float(at.group(2))
+        w, h = float(size.group(1)), float(size.group(2))
+        sheets.append({"x1": x, "y1": y, "x2": x + w, "y2": y + h, "pins": pins})
+    return sheets
+
+
+def _assert_pins_face_partner(sch: str) -> int:
+    """Assert every bus sheet pin sits on the edge toward its partner sheets.
+
+    Returns:
+        The number of left-edge pins.
+    """
+    sheets = _sheet_symbols(sch)
+    left = 0
+    for own in sheets:
+        centre = (own["x1"] + own["x2"]) / 2
+        for name, x, _, rot, justify in own["pins"]:
+            if "[" not in name:
+                continue
+            partners = [
+                (s["x1"] + s["x2"]) / 2
+                for s in sheets
+                if s is not own and any(p[0] == name for p in s["pins"])
+            ]
+            if partners and all(c < centre for c in partners):
+                assert abs(x - own["x1"]) < 1e-6 and rot == 180, (name, x, rot, own)
+                assert justify == "left", (name, justify)
+                left += 1
+            else:
+                assert abs(x - own["x2"]) <= 1.27 + 1e-6 and rot == 0, (
+                    name,
+                    x,
+                    rot,
+                    own,
+                )
+                assert justify == "right", (name, justify)
+    return left
+
+
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_bus_pins_face_partner(tmp_path: Path, monkeypatch, draw_wires: bool) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _siblings, "face", draw_wires)
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    assert len(_sheet_symbols(top_sch)) == 2
+    assert _assert_pins_face_partner(top_sch) == 1
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def _plain_siblings() -> Callable:
+    """top -> mcu(a, b), mem(a, b) sharing plain nets, no bus."""
+
+    @circuit(name="mcu")
+    def mcu(a, b):
+        r = Component(ref="R", value="10k", **R)
+        r[1] += a
+        r[2] += b
+
+    @circuit(name="mem")
+    def mem(a, b):
+        r = Component(ref="R", value="1k", **R)
+        r[1] += a
+        r[2] += b
+
+    @circuit(name="top")
+    def top():
+        a, b = Net("SIG_A"), Net("SIG_B")
+        mcu(a, b)
+        mem(a, b)
+
+    return top
+
+
+def test_bus_free_sheet_pins_unchanged(tmp_path: Path, monkeypatch) -> None:
+    drawn = _generate(tmp_path, monkeypatch, _plain_siblings, "plain", True)
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    sheets = _sheet_symbols(top_sch)
+    assert len(sheets) == 2
+    for sheet in sheets:
+        assert len(sheet["pins"]) == 2
+        for name, x, _, rot, justify in sheet["pins"]:
+            assert rot == 0 and abs(x - sheet["x2"]) <= 1.27 + 1e-6, (name, x, rot)
+            assert justify == "right", (name, justify)

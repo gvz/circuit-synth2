@@ -277,18 +277,42 @@ def stub_left_of(
     return drawing, extent
 
 
+def facing_side(own: Rect, partners: Sequence[Rect]) -> int:
+    """The sheet edge a bus sheet pin goes on: the one facing its partners.
+
+    Args:
+        own: Box of the sheet symbol holding the pin.
+        partners: Boxes of the other sheet symbols and parent components
+            carrying the same bus.
+
+    Returns:
+        ``-1`` (left edge) when every partner's horizontal centre lies left
+        of ``own``'s, else ``1`` (right edge; also for ties, partners on both
+        sides and no partners).
+    """
+    if not partners:
+        return 1
+    centre = (own.x1 + own.x2) / 2
+    if all((p.x1 + p.x2) / 2 < centre for p in partners):
+        return -1
+    return 1
+
+
 def boundary_stubs(
     pins: Sequence[Tuple[float, float, str, Sequence[str]]],
     obstacles: Sequence[Rect],
     max_lead: float = 254.0,
+    outward: Tuple[int, int] = (1, 0),
 ) -> List[BusDrawing]:
-    """Stubs leaving bus sheet pins on one sheet edge, toward +x.
+    """Stubs leaving bus sheet pins on one sheet edge, toward ``outward``.
 
-    Each stub runs right from its pin, then down past its entries, so it
-    crosses the rows of the pins below it. Stubs are built bottom-up; each
-    lead starts at the default length and grows by 2.54 mm until the stub's
-    boxes (:func:`drawing_rects`) clear ``obstacles`` (e.g. the labels of
-    neighbour pins, components, other sheets) and every stub below it.
+    Each stub runs along ``outward`` from its pin, then turns (see
+    :func:`stub`) past its entries, so it crosses the rows of the pins on
+    that side. Stubs are built starting from the pin farthest along the
+    turn; each lead starts at the default length and grows by 2.54 mm until
+    the stub's boxes (:func:`drawing_rects`) clear ``obstacles`` (e.g. the
+    labels of neighbour pins, components, other sheets) and every stub
+    built before it.
 
     Args:
         pins: ``(x, y, bus_label, members)`` per bus sheet pin; ``bus_label``
@@ -297,18 +321,23 @@ def boundary_stubs(
         max_lead: Give up growing at this lead: the stub then keeps its
             default lead (a longer one would only cross more of the sheet)
             and a warning is logged.
+        outward: Direction the stubs leave the sheet edge, ``(1, 0)`` for
+            the right edge, ``(-1, 0)`` for the left.
 
     Returns:
         One drawing per pin, in the order of ``pins``.
     """
-    order = sorted(range(len(pins)), key=lambda i: -pins[i][1])
+    turn_x, turn_y = -outward[1], outward[0]
+    order = sorted(
+        range(len(pins)), key=lambda i: -(turn_x * pins[i][0] + turn_y * pins[i][1])
+    )
     placed: List[Rect] = list(obstacles)
     result: dict = {}
     for i in order:
         x, y, label, members = pins[i]
         lead = _default_lead(label)
         while True:
-            drawing = stub((x, y), (1, 0), label, members, lead)
+            drawing = stub((x, y), outward, label, members, lead)
             rects = drawing_rects(drawing)
             if not any(r.intersects(o) for r in rects for o in placed):
                 break
@@ -318,7 +347,7 @@ def boundary_stubs(
                     f"({x}, {y}) within a {max_lead} mm lead; keeping the "
                     f"default lead, it touches another element"
                 )
-                drawing = stub((x, y), (1, 0), label, members)
+                drawing = stub((x, y), outward, label, members)
                 rects = drawing_rects(drawing)
                 break
             lead += _PITCH
