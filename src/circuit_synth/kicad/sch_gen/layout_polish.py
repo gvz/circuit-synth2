@@ -314,6 +314,15 @@ def _compute_content_bounds(schematic, power_fixes: Sequence[dict]) -> Optional[
             ys = [float(p["y"]) for p in pts]
             rects.append(Rect(min(xs), min(ys), max(xs), max(ys)))
 
+    for entry in data.get("bus_entries", []):
+        pos = entry.get("position") or {}
+        size = entry.get("size") or {}
+        ex = float(pos.get("x", 0.0))
+        ey = float(pos.get("y", 0.0))
+        fx = ex + float(size.get("x", 2.54))
+        fy = ey + float(size.get("y", 2.54))
+        rects.append(Rect(min(ex, fx), min(ey, fy), max(ex, fx), max(ey, fy)))
+
     for lb in data.get("labels", []):
         rects.append(_label_rect(lb, hierarchical=False))
 
@@ -362,6 +371,12 @@ def _shift_schematic(schematic, dx: float, dy: float, power_fixes: List[dict]) -
             if isinstance(pos, dict) and "x" in pos and "y" in pos:
                 pos["x"] = round(float(pos["x"]) + dx, 4)
                 pos["y"] = round(float(pos["y"]) + dy, 4)
+
+    for entry in data.get("bus_entries", []):
+        pos = entry.get("position")
+        if isinstance(pos, dict) and "x" in pos and "y" in pos:
+            pos["x"] = round(float(pos["x"]) + dx, 4)
+            pos["y"] = round(float(pos["y"]) + dy, 4)
 
     for tb in data.get("text_boxes", []):
         pos = tb.get("position")

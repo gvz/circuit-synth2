@@ -233,6 +233,9 @@ env = [
     "D:KICAD_SYMBOL_DIR=tests/test_data/kicad_symbols",
 ]
 
+[tool.uv.sources]
+kicad-sch-api = { path = "/home/oni/work/project_s/kicad-sch-api", editable = true }
+
 [tool.uv.workspace]
 members = [
     "test_uv",
