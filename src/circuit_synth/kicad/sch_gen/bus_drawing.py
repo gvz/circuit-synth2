@@ -359,7 +359,8 @@ def stub_beside(
     obstacles: Sequence[Rect],
     align: Optional[float] = None,
     gap: float = _PITCH,
-    max_steps: int = 20,
+    max_away: int = 4,
+    slack: int = 2,
 ) -> Optional[BusDrawing]:
     """Place a group's bus stub on free space beside ``side`` of ``keepout``.
 
@@ -370,6 +371,12 @@ def stub_beside(
     keepout and along the side in 2.54 mm steps, nearest first, until the
     stub's boxes (:func:`drawing_rects`) touch none of ``obstacles``.
 
+    The search stays beside the group: at most ``max_away`` steps further
+    out, and only where the stub's member labels (its bus label for a bare
+    stub) still overlap the keepout's span along the side, widened by
+    ``slack`` steps at each end. A stub further off would read as belonging
+    to another part of the sheet, so the caller falls back to labels.
+
     Args:
         keepout: The group's keepout box.
         side: Side of the group to place the stub on (unit vector).
@@ -379,7 +386,9 @@ def stub_beside(
         align: Coordinate along the side (y for a left or right side, x
             otherwise) for the first member label, e.g. the first member pin.
         gap: Minimum distance between the stub and the keepout, in mm.
-        max_steps: Search range in 2.54 mm steps, away and along the side.
+        max_away: Most 2.54 mm steps the stub may move away from ``gap``.
+        slack: Steps the member-label span may extend past the keepout
+            span along the side and still count as beside the group.
 
     Returns:
         The drawing, or None when no candidate is free.
@@ -409,11 +418,22 @@ def stub_beside(
         )
         base_x = round(round((kx - ex) / _PITCH) * _PITCH, 4)
     along = (abs(sy), abs(sx))
+    # Along-side span the member labels must overlap: the keepout's, widened.
+    if sx:
+        lo, hi = keepout.y1 - slack * _PITCH, keepout.y2 + slack * _PITCH
+    else:
+        lo, hi = keepout.x1 - slack * _PITCH, keepout.x2 + slack * _PITCH
+    points = trial.member_labels or (trial.bus_label,)
+    coords = [lab.y if sx else lab.x for lab in points]
+    base_along = base_y if sx else base_x
+    # Shifts that keep [min(coords), max(coords)] + offset overlapping [lo, hi].
+    first = int(-(-(lo - base_along - max(coords)) // _PITCH))
+    last = int((hi - base_along - min(coords)) // _PITCH)
     candidates = sorted(
         (
             (away, shift)
-            for away in range(max_steps + 1)
-            for shift in range(-max_steps, max_steps + 1)
+            for away in range(max_away + 1)
+            for shift in range(first, last + 1)
         ),
         key=lambda c: (c[0] + abs(c[1]), abs(c[1]), c[1]),
     )

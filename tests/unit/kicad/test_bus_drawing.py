@@ -271,3 +271,23 @@ def test_stub_beside_gives_up_when_no_space():
         bus_drawing.stub_beside(keepout, (1, 0), "D[0..3]", D4, [keepout, everything])
         is None
     )
+
+
+def test_stub_beside_falls_back_when_free_space_is_off_the_group():
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    # Everything left of the group, level with it and 25 mm beyond, is taken;
+    # space is free only far above (beside another part of the sheet) or
+    # far to the left (more than a few steps away).
+    blocker = _rect(0.0, 25.4, 50.8, 88.9)
+    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout, blocker])
+    assert d is None
+
+
+def test_stub_beside_stays_level_with_group():
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    blocker = _rect(30.48, 45.72, 50.8, 58.42)  # upper half of the left side
+    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout, blocker])
+    assert d is not None
+    ys = [lab.y for lab in d.member_labels]
+    assert min(ys) <= keepout.y2 + 2 * 2.54 and max(ys) >= keepout.y1 - 2 * 2.54
+    assert d.bbox().x2 >= keepout.x1 - 5 * 2.54
