@@ -212,7 +212,8 @@ def test_pin_row_true_and_false():
     net, x, y, _ = pins[2]
     pins[2] = (net, x, y, (0, -1))
     assert not bus_drawing.pin_row(pins)
-    assert not bus_drawing.pin_row(_pin_row(step=5.08))
+    assert bus_drawing.pin_row(_pin_row(step=5.08))  # gaps of whole pitches
+    assert not bus_drawing.pin_row(_pin_row(step=3.81))
 
 
 def test_pin_row_other_cases():
@@ -385,3 +386,93 @@ def test_stub_left_of_lead_is_one_pitch():
     d, _ = bus_drawing.stub_left_of(100, 10, "{ADC}", ["A", "B"])
     x1, y1, x2, y2 = d.bus_segments[0]
     assert math.hypot(x2 - x1, y2 - y1) == pytest.approx(2.54)
+
+
+def test_pin_row_accepts_gap():
+    pins = [(f"D{i}", 50.8, y, (1, 0)) for i, y in enumerate((0, 2.54, 5.08, 10.16))]
+    assert bus_drawing.pin_row(pins)
+
+
+def test_pin_row_rejects_off_pitch_gap():
+    assert not bus_drawing.pin_row(
+        [("D0", 50.8, 0, (1, 0)), ("D1", 50.8, 3.81, (1, 0))]
+    )
+    mixed = [("D0", 50.8, 0, (1, 0)), ("D1", 50.8, 2.54, (-1, 0))]
+    assert not bus_drawing.pin_row(mixed)
+    assert not bus_drawing.pin_row([("D0", 50.8, 0, (1, 0))])
+    # Two pins at one point are no row either.
+    assert not bus_drawing.pin_row([("D0", 50.8, 0, (1, 0)), ("D1", 50.8, 0, (1, 0))])
+
+
+def test_row_offset_counts_skipped_labels():
+    assert bus_drawing.row_offset(["A"], ["VERY_LONG_NAME"]) > bus_drawing.row_offset(
+        ["A"]
+    )
+    assert bus_drawing.row_offset(["A"], ()) == bus_drawing.row_offset(["A"])
+
+
+def test_best_side_majority_and_tie():
+    right = [("A", 10.16, 0, (1, 0)), ("B", 10.16, 2.54, (1, 0))]
+    left = [("C", -10.16, 0, (-1, 0))]
+    assert bus_drawing.best_side([left[0], *right]) == right
+    assert bus_drawing.best_side([left[0], right[0]]) == [right[0]]
+    down = [("E", 0, 10.16, (0, 1))]
+    up = [("F", 0, -10.16, (0, -1))]
+    assert bus_drawing.best_side([*up, *down]) == down
+    assert bus_drawing.best_side([*up, *left]) == left
+    assert bus_drawing.best_side([]) == []
+
+
+@pytest.mark.parametrize("along", [False, True])
+@pytest.mark.parametrize("out", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_breakout_on_lead_entries_on_lead(out, along):
+    if out[0]:
+        pins = _pin_row(out=out)
+    else:
+        pins = [(f"D{i}", round(50.8 + 2.54 * i, 4), 25.4, out) for i in range(4)]
+    row = bus_drawing.row_wiring(pins, "D[0..5]", offset=7.62, along=along)
+    extra = ["D4", "D5"]
+    d = bus_drawing.breakout_on_lead(row, extra)
+    assert bus_drawing.breakout_on_lead(row, []) is row
+    assert len(d.entries) == len(row.entries) + 2
+    assert [lab.text for lab in d.member_labels[-2:]] == extra
+    new_entries = d.entries[len(row.entries) :]
+    for ax, ay, sx, sy in new_entries:
+        assert any(_on_seg((ax, ay), s) for s in d.bus_segments)
+        assert abs(sx) == pytest.approx(2.54) and abs(sy) == pytest.approx(2.54)
+    # All new entries face the same way.
+    assert len({(sx > 0, sy > 0) for _, _, sx, sy in new_entries}) == 1
+    # The anchor is the far end of the lead, which grew by 3 pitches.
+    old_lead, lead = row.bus_segments[0], d.bus_segments[0]
+    assert d.anchor == lead[:2]
+    assert lead[2:] == old_lead[2:]
+    old_len = abs(old_lead[0] - old_lead[2]) + abs(old_lead[1] - old_lead[3])
+    new_len = abs(lead[0] - lead[2]) + abs(lead[1] - lead[3])
+    assert new_len == pytest.approx(old_len + 3 * 2.54)
+    # Member wires are 2.54 long, start at their entry, label at the far end.
+    for (ax, ay, sx, sy), wire, lab in zip(
+        new_entries, d.member_wires[-2:], d.member_labels[-2:]
+    ):
+        assert wire[:2] == pytest.approx((ax + sx, ay + sy))
+        length = abs(wire[0] - wire[2]) + abs(wire[1] - wire[3])
+        assert length == pytest.approx(2.54)
+        assert (lab.x, lab.y) == pytest.approx(wire[2:])
+    assert all(_on_grid(v) for v in _all_coords(d))
+    # The breakout stays clear of the row's entries and wires.
+    pins_xy = {(round(x, 2), round(y, 2)) for _, x, y, _ in pins}
+    for wire in d.member_wires[-2:]:
+        assert (round(wire[2], 2), round(wire[3], 2)) not in pins_xy
+
+
+def test_row_wiring_trunk_ends_at_last_entry():
+    pins = [(f"D{i}", 50.8, y, (1, 0)) for i, y in enumerate((0, 2.54, 7.62))]
+    d = bus_drawing.row_wiring(pins, "D[0..2]", offset=7.62)
+    trunk = d.bus_segments[1]
+    starts = [(ax, ay) for ax, ay, _, _ in d.entries]
+    assert trunk[2:] in starts  # no overshoot past the last entry
+
+
+def test_row_wiring_lead_length():
+    d = bus_drawing.row_wiring(_pin_row(), "D[0..3]", offset=7.62, lead=2.54)
+    lead = d.bus_segments[0]
+    assert abs(lead[0] - lead[2]) + abs(lead[1] - lead[3]) == pytest.approx(2.54)

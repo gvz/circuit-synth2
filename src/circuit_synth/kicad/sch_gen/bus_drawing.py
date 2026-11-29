@@ -12,6 +12,7 @@ Layout for ``outward=(1, 0)`` (the run turns toward +y)::
                         |
 """
 
+import dataclasses
 import logging
 import re
 from dataclasses import dataclass
@@ -198,6 +199,17 @@ def _ceil_pitch(v: float) -> float:
     return round(-((-v) // _PITCH) * _PITCH, 4)
 
 
+def hierarchical_rotation(drawing: BusDrawing) -> float:
+    """Rotation of a hierarchical label at ``drawing.anchor``: away from the bus.
+
+    The opposite of the direction from the anchor along the first bus segment.
+    """
+    (ax, ay), (cx, cy) = drawing.anchor, drawing.bus_segments[0][2:]
+    if cx != ax:
+        return 180.0 if cx > ax else 0.0
+    return 90.0 if cy > ay else 270.0
+
+
 def hierarchical_label_rect(drawing: BusDrawing, rotation: float) -> Rect:
     """Estimated box of a hierarchical label at ``drawing.anchor``.
 
@@ -357,8 +369,9 @@ def pin_row(pins: Sequence[RowPin]) -> bool:
     """True if ``pins`` form one row a bus can be wired straight to.
 
     At least two pins share one outward direction, lie on one line across
-    it and sit at 2.54 mm pitch along it with no gap. A lone pin is no row:
-    its stage 1 stub already sits beside it.
+    it and are spaced along it by positive multiples of 2.54 mm: gaps (pins
+    of other nets between them) are allowed. A lone pin is no row: its
+    stage 1 stub already sits beside it.
     """
     if len(pins) < 2:
         return False
@@ -372,20 +385,108 @@ def pin_row(pins: Sequence[RowPin]) -> bool:
     if len(across) != 1:
         return False
     along = sorted(round(p[2] if ox else p[1], 4) for p in pins)
-    return all(abs(b - a - _PITCH) < 1e-6 for a, b in zip(along, along[1:]))
+    for a, b in zip(along, along[1:]):
+        steps = (b - a) / _PITCH
+        if steps < 1 - 1e-6 or abs(steps - round(steps)) > 1e-4:
+            return False
+    return True
 
 
-def row_offset(members: Sequence[str]) -> float:
-    """Distance from a pin row to its bus line: entry plus longest member label.
+#: Side order for ties in :func:`best_side`: right, left, down, up.
+_SIDE_ORDER: Tuple[Tuple[int, int], ...] = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
-    The member wire (``offset - 2.54`` mm) holds the longest member label
-    with at least 1.27 mm to spare; the result is a multiple of 2.54 mm.
+
+def best_side(pins: Sequence[RowPin]) -> List[RowPin]:
+    """The pins of the outward direction holding most of ``pins``.
+
+    Ties go to the first side in the order right ``(1, 0)``, left
+    ``(-1, 0)``, down ``(0, 1)``, up ``(0, -1)``. The pins keep their given
+    order. Empty input gives an empty list.
+    """
+    by_side: Dict[Tuple[int, int], List[RowPin]] = {}
+    for p in pins:
+        by_side.setdefault((int(p[3][0]), int(p[3][1])), []).append(p)
+    if not by_side:
+        return []
+
+    def rank(side: Tuple[int, int]) -> Tuple[int, int]:
+        order = _SIDE_ORDER.index(side) if side in _SIDE_ORDER else len(_SIDE_ORDER)
+        return -len(by_side[side]), order
+
+    return list(by_side[min(by_side, key=rank)])
+
+
+def row_offset(members: Sequence[str], skipped: Sequence[str] = ()) -> float:
+    """Distance from a pin row to its bus line: entry plus longest label.
+
+    The member wire (``offset - 2.54`` mm) holds the longest member label,
+    and the longest ``skipped`` label (pin labels of non-member pins between
+    the row's first and last pin, which the bus passes), with at least
+    1.27 mm to spare; the result is a multiple of 2.54 mm.
     """
     widest = max(
-        (_estimate_label_rect((0.0, 0.0), name, 1, 0).width for name in members),
+        (
+            _estimate_label_rect((0.0, 0.0), name, 1, 0).width
+            for name in (*members, *skipped)
+        ),
         default=0.0,
     )
     return _ceil_pitch(widest + 1.27) + _PITCH
+
+
+def breakout_on_lead(drawing: BusDrawing, members: Sequence[str]) -> BusDrawing:
+    """Add entries for ``members`` on the lead of a :func:`row_wiring` drawing.
+
+    The lead (``drawing.bus_segments[0]``, from ``anchor`` to point C) grows
+    past ``anchor`` by ``len(members) * 2.54 + 2.54`` mm in its own
+    direction. Entry *k* (1-based) starts on the extension ``k`` pitches
+    past the old anchor and steps 2.54 x 2.54 mm forward and to the side
+    away from the row; a 2.54 mm member wire continues to that side and
+    carries the member label at its end. The new lead end is the anchor,
+    one pitch past the last entry (room for a hierarchical label).
+
+    Args:
+        drawing: A row drawing; its lead is the first bus segment.
+        members: Member nets to break out, in drawing order.
+
+    Returns:
+        The extended drawing, or ``drawing`` itself when ``members`` is empty.
+    """
+    if not members:
+        return drawing
+    (ax, ay), (cx, cy) = drawing.anchor, drawing.bus_segments[0][2:]
+    lx = (ax > cx) - (ax < cx)
+    ly = (ay > cy) - (ay < cy)
+    # The side away from the row: of the two normals of the lead, the one
+    # pointing away from the row's pins (the member wires' far ends).
+    pins = [(w[2], w[3]) for w in drawing.member_wires] or [(cx, cy)]
+    mx = sum(p[0] for p in pins) / len(pins)
+    my = sum(p[1] for p in pins) / len(pins)
+    sx, sy = -ly, lx
+    if sx * (mx - ax) + sy * (my - ay) > 0:
+        sx, sy = -sx, -sy
+    n = len(members)
+    end = snap(ax + lx * (n + 1) * _PITCH), snap(ay + ly * (n + 1) * _PITCH)
+    step = snap((lx + sx) * _PITCH), snap((ly + sy) * _PITCH)
+    rot = _LABEL_ROTATION[(sx, sy)]
+    entries = []
+    wires = []
+    labels = []
+    for k, name in enumerate(members, start=1):
+        ex, ey = snap(ax + lx * k * _PITCH), snap(ay + ly * k * _PITCH)
+        fx, fy = snap(ex + step[0]), snap(ey + step[1])
+        tx, ty = snap(fx + sx * _PITCH), snap(fy + sy * _PITCH)
+        entries.append((ex, ey, *step))
+        wires.append((fx, fy, tx, ty))
+        labels.append(LabelSpec(name, tx, ty, rot))
+    return dataclasses.replace(
+        drawing,
+        bus_segments=((*end, cx, cy), *drawing.bus_segments[1:]),
+        entries=(*drawing.entries, *entries),
+        member_wires=(*drawing.member_wires, *wires),
+        member_labels=(*drawing.member_labels, *labels),
+        anchor=end,
+    )
 
 
 def row_wiring(
@@ -402,7 +503,9 @@ def row_wiring(
     pitch before its pin along the run (direction ``(dy, -dx)``) and steps
     2.54 x 2.54 mm back toward the row; a wire runs from the entry's end to
     the pin and carries the member label, anchored at the entry with its
-    text pointing at the pin. Two pitches before the first pin (point C) a
+    text pointing at the pin. The bus line ends at the last entry; pins of
+    other nets between row pins (gaps) are passed. Two pitches before the
+    first pin (point C) a
     lead leaves the bus away from the row, or with ``along=True`` the bus
     line itself continues straight on past C; the lead carries the bus
     label (anchored at C, text over the lead) and its far end is
@@ -437,7 +540,7 @@ def row_wiring(
         )
 
     cx, cy = bus_point(ordered[0], -2)
-    ex, ey = bus_point(ordered[-1], 0)
+    ex, ey = bus_point(ordered[-1], -1)  # the last entry: no overshoot
     lx, ly = (-px, -py) if along else (dx, dy)
     ax, ay = snap(cx + lx * lead), snap(cy + ly * lead)
     segments = [(ax, ay, cx, cy), (cx, cy, ex, ey)]

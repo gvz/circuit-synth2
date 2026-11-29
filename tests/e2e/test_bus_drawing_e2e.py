@@ -17,6 +17,7 @@ import pytest
 
 from tests.e2e.bus_shape import bus_shape_problems
 from circuit_synth import Bus, Component, DifferentialBus, Net, circuit
+from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen import bus_drawing
 from circuit_synth.quality_assurance.schematic_eval.metrics import evaluate_schematic
 from circuit_synth.quality_assurance.schematic_eval.parser import parse_schematic
@@ -882,4 +883,190 @@ def test_mixed_design_bus_geometry(
     erc, nets = _kicad_check(drawn, "top")
     base_erc, base_nets = _kicad_check(base, "top")
     assert erc == base_erc
+    assert nets == base_nets
+
+
+CONN8 = dict(
+    symbol="Connector_Generic:Conn_01x08",
+    footprint="Connector_PinHeader_2.54mm:PinHeader_1x08_P2.54mm_Vertical",
+)
+SR = dict(symbol="74xx:74HC595", footprint="Package_SO:SOIC-16_3.9x9.9mm_P1.27mm")
+
+
+def _symbol_pins(
+    sch: str, lib_id: str, offsets: Dict[str, Tuple[float, float]]
+) -> Dict[str, Tuple[float, float]]:
+    """Sheet points of the pins ``offsets`` (name -> symbol x, y up) of ``lib_id``.
+
+    Assumes one unrotated placement.
+    """
+    points: Dict[str, Tuple[float, float]] = {}
+    for m in re.finditer(
+        rf'\(lib_id "{re.escape(lib_id)}"\)\s*\(at {_NUM} {_NUM} {_NUM}\)', sch
+    ):
+        x, y, rot = (float(v) for v in m.groups())
+        assert rot == 0, "helper assumes unrotated symbols"
+        for name, (dx, dy) in offsets.items():
+            points[name] = (round(x + dx, 2), round(y - dy, 2))
+    return points
+
+
+def _conn8_pins(sch: str) -> Dict[str, Tuple[float, float]]:
+    """Pin number -> sheet point of the placed ``Conn_01x08``."""
+    offsets = {str(k): (-5.08, 7.62 - 2.54 * (k - 1)) for k in range(1, 9)}
+    return _symbol_pins(sch, "Connector_Generic:Conn_01x08", offsets)
+
+
+#: 74HC595 pins used by the tests: name -> symbol offset (x, y up).
+_SR_PINS = {
+    "QA": (10.16, 10.16),
+    "QB": (10.16, 7.62),
+    "QC": (10.16, 5.08),
+    "SER": (-10.16, 10.16),
+}
+
+
+def _hier_at(sch: str, text: str) -> Tuple[float, float]:
+    """Anchor of the hierarchical label ``text``."""
+    m = re.search(
+        rf'\(hierarchical_label "{re.escape(text)}".*?\(at {_NUM} {_NUM}', sch, re.S
+    )
+    assert m, f"no hierarchical label {text}"
+    return round(float(m.group(1)), 2), round(float(m.group(2)), 2)
+
+
+def _gap_row() -> Callable:
+    """Child J1 (Conn_01x08): D0, D1 on pins 1, 2, D2 on pin 4; pin 3 on X.
+
+    X's resistor sits on the parent, so pin 3 carries a pin label (the gap
+    the row's bus passes). A resistor on X inside the child would become a
+    local-wiring stub on pin 3, wired straight through the row's bus space.
+    """
+
+    @circuit(name="child")
+    def child(data, x):
+        j = Component(ref="J", **CONN8)
+        j[1] += data[0]
+        j[2] += data[1]
+        j[4] += data[2]
+        j[3] += x
+        j.no_connect(5, 6, 7, 8)
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 3)
+        x = Net("X")
+        gnd = Net("GND_T")
+        for n in (*data, x):
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+        child(data, x)
+
+    return top
+
+
+def test_hub_row_with_gap_is_wired(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _gap_row, "gap", draw_wires=True)
+
+    sch = (drawn / "child.kicad_sch").read_text()
+    pins = _conn8_pins(sch)
+    members = {pins["1"], pins["2"], pins["4"]}
+    assert _wires_ending_at(sch, members) >= 3
+    assert not (_label_points(sch, r"D\d") & members), "pin-level member label left"
+    assert _count(sch, "bus_entry") == 3
+    hier_net = _bus_net_of(sch, _hier_at(sch, "D[0..2]"))
+    assert all(
+        any(_on_seg_pt(e, s) for s in hier_net) for e in _entry_starts(sch)
+    ), "entries not on the hierarchical label's bus"
+    assert bus_shape_problems(sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def _group_bus(name: str, members: Tuple[str, ...]) -> List[Net]:
+    """Nets of an unnamed group bus ``{members...}`` (as DifferentialBus makes)."""
+    nets = []
+    for i, member in enumerate(members):
+        net = Net(member)
+        net.bus = BusRef(name, len(members), i, members=members)
+        nets.append(net)
+    return nets
+
+
+def _shift_register(members: Tuple[str, ...]) -> Callable[[], Callable]:
+    """Factory: child U1 (74HC595) holds the group bus ``members``, each on
+    the pin named by its prefix (``QA_N`` -> QA); top puts a 10k on each."""
+
+    def make() -> Callable:
+        @circuit(name="child")
+        def child(sig):
+            u = Component(ref="U", **SR)
+            used = set()
+            for net in sig:
+                pin = net.name.split("_")[0]
+                u[pin] += net
+                used.add(pin)
+            free = ["QA", "QB", "QC", "QD", "QE", "QF", "QG", "QH", "QH'", "SER"]
+            free += ["SRCLK", "RCLK", "~{SRCLR}", "~{OE}", "VCC", "GND"]
+            u.no_connect(*[p for p in free if p not in used])
+
+        @circuit(name="top")
+        def top():
+            sig = _group_bus("SIG", members)
+            gnd = Net("GND_T")
+            for n in sig:
+                r = Component(ref="R", value="10k", **R)
+                r[1] += n
+                r[2] += gnd
+            child(sig)
+
+        return top
+
+    return make
+
+
+def test_hub_two_sides_row_plus_breakout(tmp_path: Path, monkeypatch) -> None:
+    make = _shift_register(("QA_N", "QB_N", "QC_N", "SER_N"))
+    base, drawn = _both(tmp_path, monkeypatch, make, "sr4", draw_wires=True)
+
+    sch = (drawn / "child.kicad_sch").read_text()
+    pins = _symbol_pins(sch, "74xx:74HC595", _SR_PINS)
+    row = {pins["QA"], pins["QB"], pins["QC"]}
+    assert _wires_ending_at(sch, row) >= 3
+    assert not (_label_points(sch, r"Q[ABC]_N") & row), "pin-level member label left"
+    assert _count(sch, "bus_entry") == 4
+    # SER keeps its pin label; a breakout entry carries SER_N on the same bus.
+    assert pins["SER"] in _label_points(sch, "SER_N")
+    assert len(_label_points(sch, "SER_N")) == 2
+    hier_net = _bus_net_of(sch, _hier_at(sch, "{QA_N QB_N QC_N SER_N}"))
+    assert all(any(_on_seg_pt(e, s) for s in hier_net) for e in _entry_starts(sch))
+    assert bus_shape_problems(sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def test_single_member_side_falls_back(tmp_path: Path, monkeypatch) -> None:
+    make = _shift_register(("QA_N", "SER_N"))
+    base, drawn = _both(tmp_path, monkeypatch, make, "sr2", draw_wires=True)
+
+    sch = (drawn / "child.kicad_sch").read_text()
+    pins = _symbol_pins(sch, "74xx:74HC595", _SR_PINS)
+    # No row: both pins keep their labels; a stub_left_of comb carries both.
+    assert pins["QA"] in _label_points(sch, "QA_N")
+    assert pins["SER"] in _label_points(sch, "SER_N")
+    assert _count(sch, "bus_entry") == 2
+    hier_net = _bus_net_of(sch, _hier_at(sch, "{QA_N SER_N}"))
+    assert all(any(_on_seg_pt(e, s) for s in hier_net) for e in _entry_starts(sch))
+    assert bus_shape_problems(sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
     assert nets == base_nets
