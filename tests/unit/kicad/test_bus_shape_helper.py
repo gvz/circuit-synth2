@@ -116,3 +116,20 @@ def test_sheet_pin_beyond_tolerance_is_no_end():
         _label("X", 22.54, 20),
     )
     assert any("free end at (58.47" in p for p in bus_shape_problems(text))
+
+
+def test_label_join_to_hierarchical_label_counts_as_end():
+    # A sheet-pin stub named like the child stub's hierarchical label.
+    joined = _sch(
+        _sheet_pin("D[0..1]", 10, 10),
+        _bus(10, 10, 15.08, 10),
+        _label("D[0..1]", 15.08, 10),
+        _hlabel("D[0..1]", 30, 30),
+        _bus(30, 30, 32.54, 30),
+        _bus(32.54, 30, 32.54, 35.08),
+        _entry(32.54, 32.54),
+        _entry(32.54, 35.08),
+    )
+    assert bus_shape_problems(joined) == []
+    other = joined.replace('(label "D[0..1]"', '(label "E[0..1]"')
+    assert any("1 ends" in p for p in bus_shape_problems(other))

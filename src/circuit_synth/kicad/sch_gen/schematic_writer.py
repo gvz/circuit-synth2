@@ -2917,11 +2917,11 @@ class SchematicWriter:
         }
         # A bus with one sheet pin and nothing to join: today's stub, built per
         # sheet edge so the stubs of one edge nest (boundary_stubs).
-        extra = [r for d in pending for r in bus_drawing.drawing_rects(d)]
+        pending_rects = [r for d in pending for r in bus_drawing.drawing_rects(d)]
         for stub_pins, join_rects, outward in deferred:
             pins = [pin for pin in stub_pins if pin[2] in alone]
             for _, drawing in self._sheet_pin_stubs(
-                pins, [*join_rects, *extra], outward
+                pins, [*join_rects, *pending_rects], outward
             ):
                 self._write_bus_drawing(drawing, hierarchical=False)
                 logger.info(
@@ -2939,13 +2939,22 @@ class SchematicWriter:
                     m for m in pin.members if m not in wired and m not in members
                 )
             ref = through.get(label)
+            fallback = members
             if ref is not None:
                 # Members crossing into the parent get their entry here too.
-                extra = self._child_stub_members(ref, row_members)
-                both = list(dict.fromkeys([*members, *extra]))
+                crossing = self._child_stub_members(ref, row_members)
+                both = list(dict.fromkeys([*members, *crossing]))
                 members = members_with_pins(ref, both, set(both))
+                # Without the join the child stub carries the crossing ones.
+                fallback = [m for m in fallback if m not in crossing]
             hier, hub_joined = self._join_parent_bus(
-                label, pins, members, hubs[label], pending, through=ref is not None
+                label,
+                pins,
+                members,
+                hubs[label],
+                pending,
+                through=ref is not None,
+                fallback_members=fallback,
             )
             if hier:
                 hier_done.add(label)
@@ -2988,6 +2997,7 @@ class SchematicWriter:
         hub: Optional[BusDrawing],
         pending: Sequence[BusDrawing],
         through: bool = False,
+        fallback_members: Optional[Sequence[str]] = None,
     ) -> Tuple[bool, bool]:
         """Join one bus's sheet pins (and hub row) on this sheet with bus lines.
 
@@ -3016,6 +3026,11 @@ class SchematicWriter:
             hub: The hub's row drawing (not yet written), or None.
             pending: Row drawings not yet written to the sheet.
             through: Write the hierarchical label at the seed's end.
+            fallback_members: The members to give entries on the labelled
+                sheet-pin stubs when the entries find no room (default
+                ``members``). On a pass-through sheet the child stub then
+                carries the members crossing into the parent, so they are
+                left out here: no member gets two entries.
 
         Returns:
             ``(hierarchical label written, hub row joined)``. The hub row
@@ -3051,7 +3066,11 @@ class SchematicWriter:
                     f"No room for the {label} entries at "
                     f"({first[0]}, {first[1]}); keeping labelled stubs"
                 )
-                self._write_sheet_pin_stubs(pins, members, pending)
+                self._write_sheet_pin_stubs(
+                    pins,
+                    members if fallback_members is None else fallback_members,
+                    pending,
+                )
                 return False, False
             first = (*breakout.bus_segments[0][2:], first[2])
             obstacles.extend(

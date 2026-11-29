@@ -583,6 +583,32 @@ def test_pass_through_member_stays_on_the_bus(
     assert nets == base_nets
 
 
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_pass_through_fallback_gives_one_entry_per_member(
+    tmp_path: Path, monkeypatch, draw_wires: bool
+) -> None:
+    """No room for mid's breakout: the fallback stubs still give D0, D1 one entry.
+
+    The sheet pin gets a labelled stub and the child stub carries the
+    members crossing into the parent; a member must not be on both.
+    """
+    from circuit_synth.kicad.sch_gen.schematic_writer import SchematicWriter
+
+    monkeypatch.setattr(SchematicWriter, "_breakout_stub", lambda *a, **k: None)
+    base, drawn = _both(tmp_path, monkeypatch, _pass_through, "ptf", draw_wires)
+
+    mid_sch = (drawn / "mid.kicad_sch").read_text()
+    assert _count(mid_sch, "bus_entry") == 2
+    for name in ("D0", "D1"):
+        # One member label at the entry, one at the resistor pin.
+        assert len(_label_points(mid_sch, name)) == 2, name
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0, erc
+    assert nets == base_nets
+
+
 def _row_pass_through() -> Callable:
     """top -> mid -> leaf; on mid every member sits on one Conn_01x04 row."""
 

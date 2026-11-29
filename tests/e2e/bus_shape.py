@@ -87,7 +87,8 @@ def bus_shape_problems(sch_text: str) -> List[str]:
        (same y, x within 1.27 mm) or local label.
     2. Each net has at least two ends: entries (each counts), hierarchical
        labels, sheet pins, and local labels whose text also appears on
-       another bus net of the sheet.
+       another bus net of the sheet (as a local or hierarchical label: KiCad
+       joins same-named labels of both kinds on one sheet).
     3. Entries starting on one segment share the same size signs.
     4. A segment ending at a hierarchical label is at most 5.08 mm long,
        unless an entry starts on it.
@@ -112,7 +113,8 @@ def bus_shape_problems(sch_text: str) -> List[str]:
         )
     entries = [(_xy(e, "at"), _xy(e, "size")) for e in found["bus_entry"]]
     labels = [(str(n[1]), _xy(n, "at")) for n in found["label"]]
-    hlabels = [_xy(n, "at") for n in found["hierarchical_label"]]
+    named_hlabels = [(str(n[1]), _xy(n, "at")) for n in found["hierarchical_label"]]
+    hlabels = [at for _, at in named_hlabels]
     pins: List[Point] = []
     for sheet in found["sheet"]:
         pins.extend(_xy(p, "at") for p in _children(sheet, "pin"))
@@ -165,7 +167,7 @@ def bus_shape_problems(sch_text: str) -> List[str]:
         return any(_on_segment(p, s) for s in nets[net])
 
     label_nets: Dict[str, Set[int]] = {}
-    for text, at in labels:
+    for text, at in (*labels, *named_hlabels):
         for net in nets:
             if on_net(at, net):
                 label_nets.setdefault(text, set()).add(net)
