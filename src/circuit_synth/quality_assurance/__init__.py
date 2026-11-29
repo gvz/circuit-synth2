@@ -4,6 +4,17 @@ Provides FMEA, DFM, and other quality analysis tools for circuit designs
 """
 
 from .erc import ERCResults, ERCViolation, KiCADERCError, run_erc
+from .schematic_eval import (
+    BenchmarkDiffReport,
+    BenchmarkSuiteReport,
+    ReadabilityBands,
+    SchematicEvalReport,
+    compare_benchmark_suites,
+    evaluate_schematic,
+    render_diagnostic_svg,
+    render_pairwise_audit_html,
+    run_benchmark_suite,
+)
 from .fmea_analyzer import (
     ComponentType,
     FailureMode,
@@ -18,6 +29,7 @@ from .fmea_report_generator import (
 from .validation import (
     ValidationIssue,
     validate,
+    validate_differential_pairs,
     validate_manufacturing,
     validate_naming,
     validate_properties,
@@ -54,11 +66,22 @@ __all__ = [
     "validate_properties",
     "validate_manufacturing",
     "validate_naming",
+    "validate_differential_pairs",
     # ERC
     "run_erc",
     "ERCResults",
     "ERCViolation",
     "KiCADERCError",
+    # Schematic readability evaluator
+    "evaluate_schematic",
+    "SchematicEvalReport",
+    "ReadabilityBands",
+    "render_diagnostic_svg",
+    "run_benchmark_suite",
+    "compare_benchmark_suites",
+    "render_pairwise_audit_html",
+    "BenchmarkSuiteReport",
+    "BenchmarkDiffReport",
 ]
 
 # Add conditional exports

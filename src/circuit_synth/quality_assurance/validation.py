@@ -267,6 +267,174 @@ def validate_naming(circuit: Circuit) -> List[ValidationIssue]:
                 )
             )
 
+    issues.extend(validate_differential_pairs(circuit))
+
+    return issues
+
+
+def _iter_circuit_hierarchy(circuit: Circuit):
+    """Yield ``circuit`` and all descendant subcircuits."""
+    yield circuit
+    for sub in getattr(circuit, "subcircuits", []) or []:
+        yield from _iter_circuit_hierarchy(sub)
+
+
+def _iter_nets(circuit: Circuit):
+    nets = getattr(circuit, "nets", None)
+    if nets is None:
+        return []
+    return list(nets.values()) if isinstance(nets, dict) else list(nets)
+
+
+def validate_differential_pairs(circuit: Circuit) -> List[ValidationIssue]:
+    """Validate that all differential pairs strictly end in uppercase ``_P`` and ``_N``.
+
+    Flags:
+    - Any net tagged with ``differential_pair`` whose name does not strictly end
+      in uppercase ``_P`` / ``_N`` matching its base name, or whose opposite leg
+      is missing.
+    - Any pair of nets using non-canonical differential suffixes:
+      lowercase/mixed ``_p``/``_n``, ``_DP``/``_DN``/``_DM``, trailing ``+``/``-``,
+      ``_POS``/``_NEG``, or ``_PLUS``/``_MINUS``.
+
+    Single-ended active-low nets (e.g. ``RESET_N`` with no ``RESET_P``) and
+    power rails with leading signs (e.g. ``+3V3``, ``-5V``) are not flagged.
+    """
+    from ..core.differential_pair import is_differential_pair_net_name
+
+    issues: List[ValidationIssue] = []
+
+    all_nets = []
+    for circ in _iter_circuit_hierarchy(circuit):
+        all_nets.extend(_iter_nets(circ))
+
+    net_names = {n.name for n in all_nets if getattr(n, "name", None)}
+
+    # 1) Validate explicitly tagged differential-pair nets
+    declared_bases = set()
+    for net in all_nets:
+        dp_base = getattr(net, "differential_pair", None)
+        if dp_base is None:
+            continue
+        declared_bases.add(dp_base)
+        name = getattr(net, "name", "") or ""
+        if name not in (f"{dp_base}_P", f"{dp_base}_N") or not is_differential_pair_net_name(name):
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    message=(
+                        f"Differential pair net '{name}' must strictly be named "
+                        f"'{dp_base}_P' or '{dp_base}_N' (uppercase '_P'/'_N' only)"
+                    ),
+                    check_type="naming",
+                )
+            )
+
+    for dp_base in sorted(declared_bases):
+        p_expected = f"{dp_base}_P"
+        n_expected = f"{dp_base}_N"
+        missing = [n for n in (p_expected, n_expected) if n not in net_names]
+        if missing:
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    message=(
+                        f"Incomplete differential pair '{dp_base}': missing leg(s) "
+                        f"{', '.join(missing)}"
+                    ),
+                    check_type="naming",
+                )
+            )
+
+    # 2) Detect non-canonical differential-pair naming patterns across net names
+    # Group candidate suffixes by normalized (case-insensitive) prefix
+    non_canonical_pairs = (
+        ("_DP", "_DN"),
+        ("_DP", "_DM"),
+        ("+", "-"),
+        ("_POS", "_NEG"),
+        ("_PLUS", "_MINUS"),
+    )
+
+    by_upper = {name.upper(): name for name in net_names}
+
+    # 2a) Lowercase or mixed-case _p / _n pairs
+    seen_pn_bases = set()
+    for name in sorted(net_names):
+        if len(name) < 3:
+            continue
+        suffix = name[-2:]
+        if suffix.upper() not in ("_P", "_N"):
+            continue
+        base = name[:-2]
+        base_key = base.upper()
+        if base_key in seen_pn_bases:
+            continue
+        # Find all nets matching <base>_p / <base>_P / <base>_n / <base>_N (case-insensitive on base)
+        pos_matches = [
+            n for n in net_names if len(n) > 2 and n[:-2].upper() == base_key and n[-2:].upper() == "_P"
+        ]
+        neg_matches = [
+            n for n in net_names if len(n) > 2 and n[:-2].upper() == base_key and n[-2:].upper() == "_N"
+        ]
+        if pos_matches and neg_matches:
+            seen_pn_bases.add(base_key)
+            bad = [
+                n
+                for n in sorted(pos_matches + neg_matches)
+                if not (n.endswith("_P") or n.endswith("_N"))
+            ]
+            if bad:
+                canonical_base = pos_matches[0][:-2]
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        message=(
+                            f"Differential pair uses non-canonical lowercase suffix "
+                            f"({', '.join(bad)}); differential pairs must strictly end in "
+                            f"uppercase '_P' and '_N' (use '{canonical_base}_P' and "
+                            f"'{canonical_base}_N' or DifferentialPair('{canonical_base}'))"
+                        ),
+                        check_type="naming",
+                    )
+                )
+
+    # 2b) _DP/_DN, _DP/_DM, +/-, _POS/_NEG, _PLUS/_MINUS pairs
+    reported = set()
+    for pos_sfx, neg_sfx in non_canonical_pairs:
+        for upper_name, orig_pos in sorted(by_upper.items()):
+            if not upper_name.endswith(pos_sfx):
+                continue
+            prefix_upper = upper_name[: -len(pos_sfx)]
+            if not prefix_upper:
+                continue
+            neg_upper = prefix_upper + neg_sfx
+            if neg_upper not in by_upper:
+                continue
+            orig_neg = by_upper[neg_upper]
+            pair_key = (orig_pos, orig_neg)
+            if pair_key in reported:
+                continue
+            reported.add(pair_key)
+            orig_prefix = orig_pos[: -len(pos_sfx)].rstrip("_")
+            suggestion = (
+                f" (use '{orig_prefix}_P' and '{orig_prefix}_N' or "
+                f"DifferentialPair('{orig_prefix}'))"
+                if orig_prefix
+                else ""
+            )
+            issues.append(
+                ValidationIssue(
+                    severity="error",
+                    message=(
+                        f"Differential pair ('{orig_pos}', '{orig_neg}') uses non-canonical "
+                        f"'{pos_sfx}'/'{neg_sfx}' suffixes; differential pairs must strictly "
+                        f"end in uppercase '_P' and '_N'{suggestion}"
+                    ),
+                    check_type="naming",
+                )
+            )
+
     return issues
 
 

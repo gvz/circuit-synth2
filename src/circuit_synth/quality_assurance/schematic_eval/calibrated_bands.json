@@ -1,0 +1,1455 @@
+{
+  "corpus_size": 50,
+  "bands": {
+    "wire_vs_label_ratio": {
+      "low": 0.4105,
+      "high": 1.0,
+      "sigma": 0.2629
+    },
+    "crossings_per_net": {
+      "low": 0.0,
+      "high": 0.4258,
+      "sigma": 0.225
+    },
+    "mean_bends_per_net": {
+      "low": 0.0,
+      "high": 1.2961,
+      "sigma": 0.618
+    },
+    "wire_mst_ratio": {
+      "low": 1.0,
+      "high": 1.6184,
+      "sigma": 0.2102
+    },
+    "left_to_right_flow": {
+      "low": 0.7,
+      "high": 1.0,
+      "sigma": 0.25
+    },
+    "passive_orientation": {
+      "low": 0.6778,
+      "high": 1.0,
+      "sigma": 0.1619
+    },
+    "power_orientation": {
+      "low": 0.7783,
+      "high": 1.0,
+      "sigma": 0.15
+    },
+    "normalized_net_span": {
+      "low": 0.0236,
+      "high": 0.2776,
+      "sigma": 0.1339
+    },
+    "pin_collinearity": {
+      "low": 0.5055,
+      "high": 1.0,
+      "sigma": 0.12
+    },
+    "component_alignment": {
+      "low": 0.688,
+      "high": 1.0,
+      "sigma": 0.12
+    },
+    "occupied_envelope_ratio": {
+      "low": 0.44,
+      "high": 0.8947,
+      "sigma": 0.221
+    },
+    "short_label_threshold_mm": 45.0
+  },
+  "feature_stats": {
+    "wire_vs_label_ratio": {
+      "n": 50,
+      "min": 0.1569,
+      "p10": 0.3627,
+      "p15": 0.4105,
+      "p25": 0.5685,
+      "median": 0.8766,
+      "p75": 1.0,
+      "p85": 1.0,
+      "p90": 1.0,
+      "max": 1.0,
+      "mean": 0.765,
+      "std": 0.2629
+    },
+    "crossings_per_net": {
+      "n": 50,
+      "min": 0.0,
+      "p10": 0.0,
+      "p15": 0.0,
+      "p25": 0.0165,
+      "median": 0.0789,
+      "p75": 0.271,
+      "p85": 0.4258,
+      "p90": 0.5196,
+      "max": 0.9333,
+      "mean": 0.1764,
+      "std": 0.225
+    },
+    "mean_bends_per_net": {
+      "n": 50,
+      "min": 0.0227,
+      "p10": 0.1775,
+      "p15": 0.2188,
+      "p25": 0.4626,
+      "median": 0.6957,
+      "p75": 1.0701,
+      "p85": 1.2961,
+      "p90": 1.6367,
+      "max": 2.7955,
+      "mean": 0.834,
+      "std": 0.618
+    },
+    "wire_mst_ratio": {
+      "n": 50,
+      "min": 1.0586,
+      "p10": 1.1932,
+      "p15": 1.2031,
+      "p25": 1.2264,
+      "median": 1.3436,
+      "p75": 1.4719,
+      "p85": 1.6184,
+      "p90": 1.6808,
+      "max": 2.05,
+      "mean": 1.391,
+      "std": 0.2102
+    },
+    "left_to_right_signal_flow": {
+      "n": 2,
+      "min": 0.5,
+      "p10": 0.5125,
+      "p15": 0.5188,
+      "p25": 0.5312,
+      "median": 0.5625,
+      "p75": 0.5938,
+      "p85": 0.6062,
+      "p90": 0.6125,
+      "max": 0.625,
+      "mean": 0.5625,
+      "std": 0.0884
+    },
+    "passive_orientation_score": {
+      "n": 50,
+      "min": 0.0588,
+      "p10": 0.6433,
+      "p15": 0.6778,
+      "p25": 0.729,
+      "median": 0.8301,
+      "p75": 0.8996,
+      "p85": 0.914,
+      "p90": 0.9419,
+      "max": 1.0,
+      "mean": 0.7948,
+      "std": 0.1619
+    },
+    "power_orientation_score": {
+      "n": 50,
+      "min": 0.4286,
+      "p10": 0.6608,
+      "p15": 0.7783,
+      "p25": 0.916,
+      "median": 1.0,
+      "p75": 1.0,
+      "p85": 1.0,
+      "p90": 1.0,
+      "max": 1.0,
+      "mean": 0.9234,
+      "std": 0.1365
+    },
+    "normalized_net_span": {
+      "n": 50,
+      "min": 0.0079,
+      "p10": 0.0153,
+      "p15": 0.0236,
+      "p25": 0.0412,
+      "median": 0.0722,
+      "p75": 0.2345,
+      "p85": 0.2776,
+      "p90": 0.3491,
+      "max": 0.4852,
+      "mean": 0.1373,
+      "std": 0.1339
+    },
+    "pin_collinearity_ratio": {
+      "n": 50,
+      "min": 0.3896,
+      "p10": 0.4742,
+      "p15": 0.5055,
+      "p25": 0.5263,
+      "median": 0.6005,
+      "p75": 0.6817,
+      "p85": 0.7257,
+      "p90": 0.7543,
+      "max": 0.875,
+      "mean": 0.6073,
+      "std": 0.1161
+    },
+    "component_alignment_score": {
+      "n": 50,
+      "min": 0.5,
+      "p10": 0.6657,
+      "p15": 0.688,
+      "p25": 0.7563,
+      "median": 0.8507,
+      "p75": 0.9245,
+      "p85": 0.9515,
+      "p90": 0.9568,
+      "max": 1.0,
+      "mean": 0.8302,
+      "std": 0.1163
+    },
+    "occupied_envelope_ratio": {
+      "n": 50,
+      "min": 0.0879,
+      "p10": 0.3307,
+      "p15": 0.44,
+      "p25": 0.6135,
+      "median": 0.7649,
+      "p75": 0.8492,
+      "p85": 0.8947,
+      "p90": 0.9356,
+      "max": 1.0083,
+      "mean": 0.7012,
+      "std": 0.221
+    }
+  },
+  "hard_defect_audit": {
+    "sums": {
+      "text_text_overlaps": 30,
+      "text_wire_overlaps": 18,
+      "text_symbol_overlaps": 72,
+      "symbol_symbol_overlaps": 0,
+      "wire_through_symbol": 10,
+      "four_way_junctions": 78,
+      "power_orientation_violations": 17,
+      "detached_annotations": 2
+    },
+    "nonzero_sheets": {
+      "text_text_overlaps": 8,
+      "text_wire_overlaps": 8,
+      "text_symbol_overlaps": 21,
+      "symbol_symbol_overlaps": 0,
+      "wire_through_symbol": 2,
+      "four_way_junctions": 28,
+      "power_orientation_violations": 10,
+      "detached_annotations": 2
+    }
+  },
+  "human_score_stats": {
+    "n": 50,
+    "min": 69.4744,
+    "p10": 86.9736,
+    "p15": 88.2884,
+    "p25": 91.7283,
+    "median": 95.5674,
+    "p75": 98.8893,
+    "p85": 99.907,
+    "p90": 100.0,
+    "max": 100.0,
+    "mean": 93.9771,
+    "std": 6.4181
+  },
+  "per_sheet": [
+    {
+      "name": "royalblue54l_nrf54l15.kicad_sch",
+      "component_count": 22,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 87.86,
+      "subscores": {
+        "wiring_economy": 68.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 68.19,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "royalblue54l_npm1300.kicad_sch",
+      "component_count": 15,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 99.91,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 99.29,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "royalblue54l_debugger.kicad_sch",
+      "component_count": 31,
+      "hard_defects_total": 3,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 100.0,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "tiny_tapeout_rp2040.kicad_sch",
+      "component_count": 25,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 1,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 78.65,
+      "subscores": {
+        "wiring_economy": 68.0,
+        "wire_simplicity": 73.64,
+        "signal_flow": 55.89,
+        "locality": 96.44,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "stickhub.kicad_sch",
+      "component_count": 94,
+      "hard_defects_total": 6,
+      "hard_defects": {
+        "text_text_overlaps": 2,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 1,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 92.88,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 71.58,
+        "signal_flow": 94.58,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "multichannel_channel_strip.kicad_sch",
+      "component_count": 27,
+      "hard_defects_total": 6,
+      "hard_defects": {
+        "text_text_overlaps": 1,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 3,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 98.93,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 89.26
+      }
+    },
+    {
+      "name": "openair_solar_module.kicad_sch",
+      "component_count": 55,
+      "hard_defects_total": 13,
+      "hard_defects": {
+        "text_text_overlaps": 11,
+        "text_wire_overlaps": 1,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 95.42,
+      "subscores": {
+        "wiring_economy": 92.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 74.23
+      }
+    },
+    {
+      "name": "cern_vme_wren_power1.kicad_sch",
+      "component_count": 60,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 98.85,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 99.86,
+        "signal_flow": 92.99,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "cern_vme_wren_clocks.kicad_sch",
+      "component_count": 75,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 99.16,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 94.73,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "ecc83_tube_amp.kicad_sch",
+      "component_count": 17,
+      "hard_defects_total": 21,
+      "hard_defects": {
+        "text_text_overlaps": 2,
+        "text_wire_overlaps": 4,
+        "text_symbol_overlaps": 15,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 98.15,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 86.79,
+        "layout_density": 98.64
+      }
+    },
+    {
+      "name": "hackrf_pro_power.kicad_sch",
+      "component_count": 98,
+      "hard_defects_total": 7,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 5,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 99.97,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 99.97,
+        "locality": 99.97,
+        "alignment": 100.0,
+        "layout_density": 99.83
+      }
+    },
+    {
+      "name": "hackrf_pro_usb.kicad_sch",
+      "component_count": 10,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 95.53,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 99.86,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 55.63
+      }
+    },
+    {
+      "name": "hackrf_pro_clock.kicad_sch",
+      "component_count": 45,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 100.0,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "hackrf_pro_adc_dac.kicad_sch",
+      "component_count": 59,
+      "hard_defects_total": 3,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 2,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 92.22,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 96.94,
+        "signal_flow": 55.89,
+        "locality": 100.0,
+        "alignment": 99.66,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "hackrf_pro_mcu.kicad_sch",
+      "component_count": 88,
+      "hard_defects_total": 4,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 4,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 97.82,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 98.38,
+        "locality": 87.48,
+        "alignment": 100.0,
+        "layout_density": 98.31
+      }
+    },
+    {
+      "name": "hackrf_pro_frontend.kicad_sch",
+      "component_count": 72,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 1,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 1,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 100.0,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "cynthion_power_supplies.kicad_sch",
+      "component_count": 56,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 95.6,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 80.29,
+        "signal_flow": 100.0,
+        "locality": 99.55,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "cynthion_type_c.kicad_sch",
+      "component_count": 14,
+      "hard_defects_total": 3,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 1,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 93.8,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 74.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 96.93,
+        "layout_density": 99.22
+      }
+    },
+    {
+      "name": "cynthion_usb_phy.kicad_sch",
+      "component_count": 13,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 1,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 96.91,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 92.78,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 80.66
+      }
+    },
+    {
+      "name": "cynthion_debugger.kicad_sch",
+      "component_count": 16,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 1,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 96.81,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 88.91,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 94.21,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "glasgow_revD1_power.kicad_sch",
+      "component_count": 101,
+      "hard_defects_total": 7,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 2,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 5,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 97.44,
+      "subscores": {
+        "wiring_economy": 92.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 98.02,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 97.59
+      }
+    },
+    {
+      "name": "glasgow_revD1_usb.kicad_sch",
+      "component_count": 27,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 93.93,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 99.58,
+        "signal_flow": 100.0,
+        "locality": 99.81,
+        "alignment": 83.13,
+        "layout_density": 62.44
+      }
+    },
+    {
+      "name": "glasgow_revD1_adc.kicad_sch",
+      "component_count": 70,
+      "hard_defects_total": 4,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 2,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 98.9,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 95.85,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 98.16
+      }
+    },
+    {
+      "name": "glasgow_revD1_io_buffer.kicad_sch",
+      "component_count": 16,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 97.07,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 99.92,
+        "locality": 79.16,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "glasgow_revD1_level_shifters.kicad_sch",
+      "component_count": 104,
+      "hard_defects_total": 4,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 4,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 87.34,
+      "subscores": {
+        "wiring_economy": 60.0,
+        "wire_simplicity": 99.98,
+        "signal_flow": 99.23,
+        "locality": 100.0,
+        "alignment": 83.39,
+        "layout_density": 96.31
+      }
+    },
+    {
+      "name": "rp2350_redboard_core.kicad_sch",
+      "component_count": 46,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 100.0,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "rp2350_redboard_power.kicad_sch",
+      "component_count": 35,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 99.77,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 99.71,
+        "alignment": 98.54,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "rp2350_redboard_peripherals.kicad_sch",
+      "component_count": 23,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 99.9,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 99.32,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "thing_plus_esp32s3.kicad_sch",
+      "component_count": 35,
+      "hard_defects_total": 6,
+      "hard_defects": {
+        "text_text_overlaps": 2,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 91.74,
+      "subscores": {
+        "wiring_economy": 96.61,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 49.7,
+        "alignment": 100.0,
+        "layout_density": 96.28
+      }
+    },
+    {
+      "name": "xrp_controller_core.kicad_sch",
+      "component_count": 36,
+      "hard_defects_total": 3,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 3,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 100.0,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "xrp_controller_power.kicad_sch",
+      "component_count": 37,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 100.0,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "poev3_rev_a.kicad_sch",
+      "component_count": 37,
+      "hard_defects_total": 11,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 8,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 3,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 97.08,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 81.72,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "usb_serial_l_rev_b.kicad_sch",
+      "component_count": 46,
+      "hard_defects_total": 11,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 4,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 5,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 88.8,
+      "subscores": {
+        "wiring_economy": 84.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 55.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "bp5_micro_rp2040.kicad_sch",
+      "component_count": 38,
+      "hard_defects_total": 13,
+      "hard_defects": {
+        "text_text_overlaps": 8,
+        "text_wire_overlaps": 2,
+        "text_symbol_overlaps": 1,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 0,
+        "detached_annotations": 1
+      },
+      "readability_score_calibrated": 92.72,
+      "subscores": {
+        "wiring_economy": 99.09,
+        "wire_simplicity": 100.0,
+        "signal_flow": 55.89,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "bp5_current_limiter.kicad_sch",
+      "component_count": 47,
+      "hard_defects_total": 9,
+      "hard_defects": {
+        "text_text_overlaps": 1,
+        "text_wire_overlaps": 1,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 1,
+        "four_way_junctions": 4,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 97.01,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 97.96,
+        "locality": 100.0,
+        "alignment": 79.5,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "bp5_iobuffer.kicad_sch",
+      "component_count": 67,
+      "hard_defects_total": 19,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 2,
+        "text_symbol_overlaps": 8,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 9,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 94.19,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 65.02,
+        "locality": 99.79,
+        "alignment": 98.6,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "stm32h7_power.kicad_sch",
+      "component_count": 99,
+      "hard_defects_total": 6,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 6,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 98.56,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 93.87,
+        "signal_flow": 100.0,
+        "locality": 99.32,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "stm32h7_audio.kicad_sch",
+      "component_count": 83,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 1,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 88.01,
+      "subscores": {
+        "wiring_economy": 60.0,
+        "wire_simplicity": 90.98,
+        "signal_flow": 100.0,
+        "locality": 99.98,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "stm32h7_canbus_gpio.kicad_sch",
+      "component_count": 32,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 94.61,
+      "subscores": {
+        "wiring_economy": 84.0,
+        "wire_simplicity": 93.66,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "stm32h7_ethernet.kicad_sch",
+      "component_count": 84,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 90.0,
+      "subscores": {
+        "wiring_economy": 60.0,
+        "wire_simplicity": 100.0,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "stm32h7_usb.kicad_sch",
+      "component_count": 89,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 90.47,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 63.14,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 89.1,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "easyduino_esp32s3.kicad_sch",
+      "component_count": 35,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 1,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 1,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 81.99,
+      "subscores": {
+        "wiring_economy": 46.94,
+        "wire_simplicity": 99.99,
+        "signal_flow": 99.06,
+        "locality": 67.26,
+        "alignment": 99.99,
+        "layout_density": 99.98
+      }
+    },
+    {
+      "name": "easyduino_rp2040.kicad_sch",
+      "component_count": 65,
+      "hard_defects_total": 12,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 11,
+        "power_orientation_violations": 0,
+        "detached_annotations": 1
+      },
+      "readability_score_calibrated": 81.94,
+      "subscores": {
+        "wiring_economy": 83.98,
+        "wire_simplicity": 100.0,
+        "signal_flow": 55.89,
+        "locality": 50.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "easyduino_stm32f103.kicad_sch",
+      "component_count": 30,
+      "hard_defects_total": 1,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 1,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 69.47,
+      "subscores": {
+        "wiring_economy": 34.09,
+        "wire_simplicity": 81.07,
+        "signal_flow": 100.0,
+        "locality": 30.06,
+        "alignment": 99.29,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "mitayi_pico_d1.kicad_sch",
+      "component_count": 57,
+      "hard_defects_total": 18,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 11,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 6,
+        "power_orientation_violations": 1,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 95.77,
+      "subscores": {
+        "wiring_economy": 83.19,
+        "wire_simplicity": 100.0,
+        "signal_flow": 99.79,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "janelia_rp2040_minimal.kicad_sch",
+      "component_count": 34,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 83.64,
+      "subscores": {
+        "wiring_economy": 62.79,
+        "wire_simplicity": 100.0,
+        "signal_flow": 55.89,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "unexpectedmaker_nanos3_carrier.kicad_sch",
+      "component_count": 21,
+      "hard_defects_total": 7,
+      "hard_defects": {
+        "text_text_overlaps": 3,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 2,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 2,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 95.4,
+      "subscores": {
+        "wiring_economy": 82.52,
+        "wire_simplicity": 98.94,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "muvox_dc_protection.kicad_sch",
+      "component_count": 15,
+      "hard_defects_total": 0,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 0,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 91.72,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 95.06,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 28.11
+      }
+    },
+    {
+      "name": "leodj_usbc_pd_dcdc.kicad_sch",
+      "component_count": 50,
+      "hard_defects_total": 2,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 0,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 93.37,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 83.66,
+        "signal_flow": 87.68,
+        "locality": 100.0,
+        "alignment": 91.84,
+        "layout_density": 100.0
+      }
+    },
+    {
+      "name": "open_can_stm32.kicad_sch",
+      "component_count": 39,
+      "hard_defects_total": 4,
+      "hard_defects": {
+        "text_text_overlaps": 0,
+        "text_wire_overlaps": 2,
+        "text_symbol_overlaps": 0,
+        "symbol_symbol_overlaps": 0,
+        "wire_through_symbol": 0,
+        "four_way_junctions": 2,
+        "power_orientation_violations": 0,
+        "detached_annotations": 0
+      },
+      "readability_score_calibrated": 89.53,
+      "subscores": {
+        "wiring_economy": 100.0,
+        "wire_simplicity": 58.04,
+        "signal_flow": 100.0,
+        "locality": 100.0,
+        "alignment": 100.0,
+        "layout_density": 87.63
+      }
+    }
+  ]
+}
