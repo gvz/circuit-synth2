@@ -112,11 +112,8 @@ from .bus_drawing import (
     BusDrawing,
     Seg,
     boundary_stubs,
-    bus_groups,
     members_with_pins,
-    stub_beside,
     stub_left_of,
-    stub_side,
 )
 from .bus_labels import buses_shared_with_parent, bus_label_texts, collapse_bus_pins
 from .sheet_pins import parent_instances, shared_net_names
@@ -2472,43 +2469,6 @@ class SchematicWriter:
             lab = drawing.bus_label
             self._append_local_label(lab.text, lab.x, lab.y, lab.rotation)
 
-    def _bus_group_plan(self) -> List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]]:
-        """Buses whose member pins on this sheet sit in two or more groups.
-
-        A group is a routed local-wiring group (``self._wiring_routed``);
-        every other component is a group of its own. Buses are sorted by
-        label.
-
-        Returns:
-            ``(bus, bus_groups(...))`` per bus that gets group stubs.
-        """
-        nets = (
-            self.circuit.nets.values()
-            if isinstance(self.circuit.nets, dict)
-            else self.circuit.nets
-        )
-        pins_by_net: Dict[str, Set[str]] = {}
-        buses: Dict[str, Tuple[BusRef, List[str]]] = {}
-        for net in nets:
-            refs = {
-                ref
-                for ref, _ in getattr(net, "connections", None) or []
-                if self.component_manager.find_component(ref) is not None
-            }
-            pins_by_net[net.name] = refs
-            bus = getattr(net, "bus", None)
-            if bus is not None and refs:
-                buses.setdefault(bus.label, (bus, []))[1].append(net.name)
-        groups = [set(routed.layout.placed) for routed in self._wiring_routed]
-        plan = []
-        for label in sorted(buses):
-            bus, names = buses[label]
-            ordered = members_with_pins(bus, names, set(names))
-            split = bus_groups(ordered, pins_by_net, groups)
-            if split:
-                plan.append((bus, split))
-        return plan
-
     def _bus_obstacles(
         self, exclude_refs: AbstractSet[str] = frozenset()
     ) -> Tuple[List[Rect], Dict[str, Rect]]:
@@ -2618,109 +2578,32 @@ class SchematicWriter:
                 )
         return out
 
-    def _add_group_bus_stubs(
-        self,
-        plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]],
-        skip: AbstractSet[Tuple[str, FrozenSet[str]]] = frozenset(),
-        extra_obstacles: Sequence[Rect] = (),
-    ) -> None:
-        """Draw a bus stub beside every group that uses a bus (goal 4).
-
-        Each stub sits on the side of its group where most of the group's
-        member pins point, outside the group's keepout, on space no other
-        element (or earlier stub) takes. Where no free spot is found the
-        group keeps its pin labels only, which still join the bus by name.
-
-        Args:
-            plan: Result of :meth:`_bus_group_plan`.
-            skip: ``(bus label, group refs)`` of groups already wired at a
-                pin row (stage 2); they get no stub.
-            extra_obstacles: Boxes of drawings not yet written to the sheet.
-        """
-        if not plan:
-            return
-        obstacles, keepouts = self._bus_obstacles()
-        obstacles.extend(extra_obstacles)
-        group_boxes = {
-            frozenset(routed.layout.placed): routed.layout.bbox
-            for routed in self._wiring_routed
-        }
-        for bus, split in plan:
-            for refs, members in split:
-                if (bus.label, frozenset(refs)) in skip:
-                    continue
-                boxes = [keepouts[r] for r in sorted(refs) if r in keepouts]
-                if frozenset(refs) in group_boxes:
-                    boxes.append(group_boxes[frozenset(refs)])
-                member_pins = [
-                    (net, x, y, out)
-                    for _, _, net, x, y, out in self._bus_member_pins(refs, members)
-                ]
-                pins = [(x, y, out) for _, x, y, out in member_pins]
-                if not boxes or not pins:
-                    logger.warning(
-                        f"No geometry for group {sorted(refs)} of bus "
-                        f"{bus.label}; no bus stub drawn there"
-                    )
-                    continue
-                keepout = boxes[0]
-                for box in boxes[1:]:
-                    keepout = keepout.union(box)
-                side = stub_side(pins)
-                # Entries follow the member pins along the stub's run, so
-                # each sits level with its pin on every side.
-                ordered, align = bus_drawing.run_order(member_pins, side)
-                drawing = stub_beside(
-                    keepout,
-                    side,
-                    self._bus_text(bus.label),
-                    ordered,
-                    obstacles,
-                    align=align,
-                )
-                if drawing is None:
-                    logger.warning(
-                        f"No free space for a {bus.label} bus stub beside "
-                        f"{sorted(refs)}; its members keep pin labels only"
-                    )
-                    continue
-                self._write_bus_drawing(drawing, hierarchical=False)
-                obstacles.extend(bus_drawing.drawing_rects(drawing))
-                logger.info(
-                    f"Drew group bus stub {bus.label} for {sorted(refs)} with "
-                    f"{len(members)} entries at ({drawing.anchor[0]}, "
-                    f"{drawing.anchor[1]})"
-                )
-
     def _add_bus_drawings(self) -> None:
-        """Draw the sheet's bus stubs: one per group using a bus, one per boundary.
+        """Draw the sheet's bus stubs: one per bus crossing a sheet boundary.
 
-        Group stubs (goal 4) go beside each group holding member pins of a
-        bus whose members sit in two or more groups on this sheet. Then a
-        stub carries each bus this sheet shares with its parent: these go
+        A stub carries each bus this sheet shares with its parent: these go
         left of everything already on the sheet (components, labels, wires,
-        child sheets and group stubs), stacked top to bottom; layout polish
-        later shifts the sheet back inside the frame. A boundary stub has an
-        entry and member label for every member with a pin on this sheet
-        (a member only passing through into a child sheet stays inside the
-        bus), unless the bus has group stubs here: then it is drawn bare, so
-        no member gets its entry twice. With ``bus_drawing.ENABLED`` False the free-floating
-        hierarchical labels of earlier versions are written instead.
+        child sheets), stacked top to bottom; layout polish later shifts the
+        sheet back inside the frame. A boundary stub has an entry and member
+        label for every member with a pin on this sheet (a member only
+        passing through into a child sheet stays inside the bus). A bus that
+        crosses no sheet boundary here gets no drawing; its members keep
+        their pin labels. With ``bus_drawing.ENABLED`` False the
+        free-floating hierarchical labels of earlier versions are written
+        instead.
 
-        Stage 2 (``draw_wires=True``, :meth:`_plan_bus_rows`): a group
-        whose member pins form a row, and the bus hub of a bus crossing a
-        sheet boundary, are wired straight to their pins instead; their
+        Stage 2 (``draw_wires=True``, :meth:`_plan_bus_rows`): the bus hub
+        of a bus crossing a sheet boundary is wired straight to their pins instead; their
         members get no entry at the boundary stubs, and each boundary stub
         of the bus is routed to the hub's row where a clean path exists.
         """
         if not bus_drawing.ENABLED:
             self._add_bus_hierarchical_labels()
             return
-        plan = self._bus_group_plan()
         rows: List[Tuple[str, FrozenSet[str], BusDrawing]] = []
         hub_rows: Dict[str, BusDrawing] = {}
         if self.draw_wires:
-            rows, hub_rows = self._plan_bus_rows(plan)
+            rows, hub_rows = self._plan_bus_rows()
         row_members: Dict[str, Set[str]] = {}
         for label, _, drawing in rows:
             row_members.setdefault(label, set()).update(
@@ -2728,12 +2611,7 @@ class SchematicWriter:
             )
         pending = [drawing for _, _, drawing in rows]
         self._add_deferred_parent_stubs(row_members, hub_rows, pending)
-        self._add_group_bus_stubs(
-            plan,
-            skip={(label, refs) for label, refs, _ in rows},
-            extra_obstacles=[r for d in pending for r in bus_drawing.drawing_rects(d)],
-        )
-        self._add_child_bus_stubs(plan, row_members, hub_rows, pending)
+        self._add_child_bus_stubs(row_members, hub_rows, pending)
         for label, refs, drawing in rows:
             self._write_bus_drawing(drawing, hierarchical=False)
             logger.info(
@@ -2743,7 +2621,6 @@ class SchematicWriter:
 
     def _add_child_bus_stubs(
         self,
-        plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]],
         row_members: Dict[str, Set[str]],
         hub_rows: Dict[str, BusDrawing],
         pending: Sequence[BusDrawing],
@@ -2751,13 +2628,11 @@ class SchematicWriter:
         """Draw the stub carrying each bus this sheet shares with its parent.
 
         Args:
-            plan: Result of :meth:`_bus_group_plan`.
             row_members: Bus label -> members wired at a pin row (no entry
                 at the stub for those).
             hub_rows: Bus label -> the hub's row drawing to route the stub to.
             pending: Row drawings not yet written to the sheet.
         """
-        grouped = {bus.label for bus, _ in plan}
         buses = buses_shared_with_parent(self.circuit, self.all_subcircuits)
         if not buses:
             return
@@ -2790,9 +2665,7 @@ class SchematicWriter:
                 and net.name in crossing
                 and net.name not in row_members.get(ref.label, ())
             ]
-            members = (
-                [] if ref.label in grouped else members_with_pins(ref, names, pinned)
-            )
+            members = members_with_pins(ref, names, pinned)
             drawing, extent = stub_left_of(
                 right_x, top_y, self._bus_text(ref.label), members
             )
@@ -2924,13 +2797,12 @@ class SchematicWriter:
         }
 
     def _plan_bus_rows(
-        self, plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]]
+        self,
     ) -> Tuple[List[Tuple[str, FrozenSet[str], BusDrawing]], Dict[str, BusDrawing]]:
-        """Stage 2: pick the groups wired straight to their member pin rows.
+        """Stage 2: pick the bus hubs wired straight to their member pin rows.
 
-        Candidates are every group of a bus with group stubs (goal 4) and,
-        for a bus that only crosses a sheet boundary here, its bus hub
-        (goal 3). A candidate is wired when its member pins pass
+        The candidate is the bus hub of each bus that crosses a sheet
+        boundary here (goal 3). A candidate is wired when its member pins pass
         :func:`bus_drawing.pin_row`, every one of them carries a pin-level
         label (so none is wired already), and the drawing touches nothing
         (:meth:`_row_fits`). Its pin labels are removed from the sheet;
@@ -2941,7 +2813,6 @@ class SchematicWriter:
             wired group, not yet written; and bus label -> the drawing of
             the group holding the bus hub, where that group is wired.
         """
-        split_of = {bus.label: split for bus, split in plan}
         boundary = {
             ref.label
             for ref in buses_shared_with_parent(self.circuit, self.all_subcircuits)
@@ -2955,7 +2826,7 @@ class SchematicWriter:
         hub_rows: Dict[str, BusDrawing] = {}
         multi_unit = set(self._wiring_excluded)
         for label, (bus, members) in sorted(self._sheet_bus_members().items()):
-            if label not in split_of and label not in boundary:
+            if label not in boundary:
                 continue
             all_pins = self._bus_member_pins(
                 {comp.reference for comp in self.schematic.components}, members
@@ -2963,25 +2834,16 @@ class SchematicWriter:
             member_pins: Dict[str, List[Tuple[str, str]]] = {}
             for ref, number, net, _, _, _ in all_pins:
                 member_pins.setdefault(ref, []).append((net, number))
-            groups = split_of.get(label) or [(set(member_pins), members)]
+            groups = [(set(member_pins), members)]
             hub = bus_drawing.bus_hub(groups, member_pins, multi_unit)
-            if label in split_of:
-                candidates = [
-                    (frozenset(refs), used)
-                    for refs, used in groups
-                    if not set(refs) & multi_unit
-                ]
-            elif hub is not None:
-                candidates = [(frozenset({hub}), members)]
-            else:
-                candidates = []
-            for refs, used in candidates:
-                drawing = self._try_bus_row(label, refs, used, [d for _, _, d in rows])
-                if drawing is None:
-                    continue
-                rows.append((label, refs, drawing))
-                if hub in refs:
-                    hub_rows[label] = drawing
+            if hub is None:
+                continue
+            refs = frozenset({hub})
+            drawing = self._try_bus_row(label, refs, members, [d for _, _, d in rows])
+            if drawing is None:
+                continue
+            rows.append((label, refs, drawing))
+            hub_rows[label] = drawing
         return rows, hub_rows
 
     def _try_bus_row(
@@ -3309,13 +3171,6 @@ class SchematicWriter:
             len(self.circuit.child_instances),
         )
 
-        # Buses with group stubs on this sheet get bare boundary stubs.
-        grouped_buses = (
-            {bus.label for bus, _ in self._bus_group_plan()}
-            if bus_drawing.ENABLED
-            else set()
-        )
-
         for child_info in self.circuit.child_instances:
             sub_name = child_info["sub_name"]
             usage_label = child_info["instance_label"]
@@ -3431,14 +3286,10 @@ class SchematicWriter:
                 if net_name in bus_pins:
                     # The bus stub (below) carries the bus label instead.
                     bus, names = bus_pins[net_name]
-                    members = (
-                        []
-                        if net_name in grouped_buses
-                        else members_with_pins(
-                            bus,
-                            names,
-                            self._pinned_net_names(include_child_sheets=False),
-                        )
+                    members = members_with_pins(
+                        bus,
+                        names,
+                        self._pinned_net_names(include_child_sheets=False),
                     )
                     stub_pins.append((pin_x, pin_y, net_name, members))
                     continue

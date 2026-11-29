@@ -195,102 +195,10 @@ def test_boundary_stubs_nest_without_touching():
     assert not any(r.intersects(o) for r in a for o in b)
 
 
-def test_bus_groups_needs_two_groups():
-    members = ["D0", "D1", "D2"]
-    one = {"D0": {"U1"}, "D1": {"U1"}, "D2": {"R1"}}
-    assert bus_drawing.bus_groups(members, one, [{"U1", "R1"}]) == []
-
-    spread = {"D0": {"U1", "U2"}, "D1": {"R1"}, "D2": set()}
-    got = bus_drawing.bus_groups(members, spread, [{"U2", "R1"}])
-    assert sorted((sorted(g), m) for g, m in got) == [
-        (["R1", "U2"], ["D0", "D1"]),
-        (["U1"], ["D0"]),
-    ]
-
-
-def test_bus_groups_keeps_bus_order():
-    members = ["D0", "D1", "D2"]
-    pins = {"D2": {"U1", "U2"}, "D0": {"U1", "U2"}}
-    got = bus_drawing.bus_groups(members, pins, [])
-    assert [m for _, m in got] == [["D0", "D2"], ["D0", "D2"]]
-
-
-def test_stub_side_majority():
-    pins = [(0, 0, (-1, 0)), (0, 2.54, (-1, 0)), (0, 5.08, (-1, 0)), (1, 1, (0, -1))]
-    assert bus_drawing.stub_side(pins) == (-1, 0)
-
-
-def test_stub_side_ties_prefer_right_then_down():
-    assert bus_drawing.stub_side([(0, 0, (-1, 0)), (0, 0, (1, 0))]) == (1, 0)
-    assert bus_drawing.stub_side([(0, 0, (0, -1)), (0, 0, (0, 1))]) == (0, 1)
-
-
 def _rect(x1, y1, x2, y2):
     from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect
 
     return Rect(x1, y1, x2, y2)
-
-
-@pytest.mark.parametrize("side", [(1, 0), (-1, 0), (0, 1), (0, -1)])
-def test_stub_beside_lands_outside_keepout_on_that_side(side):
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    d = bus_drawing.stub_beside(keepout, side, "D[0..3]", D4, [keepout])
-    assert d is not None
-    _check_invariants(d, D4)
-    rects = bus_drawing.drawing_rects(d)
-    assert not any(r.intersects(keepout) for r in rects)
-    cx, cy = d.bbox().center
-    kx, ky = keepout.center
-    assert (cx - kx) * side[0] + (cy - ky) * side[1] > 0
-    # Member wires point back at the group.
-    assert (
-        d.member_labels[0].rotation == bus_drawing._LABEL_ROTATION[(-side[0], -side[1])]
-    )
-
-
-def test_stub_beside_aligns_first_member_with_pin():
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout], align=53.34)
-    assert d.member_labels[0].y == pytest.approx(53.34)
-    assert d.bbox().x2 <= keepout.x1
-
-
-def test_stub_beside_avoids_obstacles():
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    first = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout])
-    blocker = first.bbox()
-    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout, blocker])
-    assert d is not None
-    assert not any(r.intersects(blocker) for r in bus_drawing.drawing_rects(d))
-
-
-def test_stub_beside_gives_up_when_no_space():
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    everything = _rect(-1000, -1000, 1000, 1000)
-    assert (
-        bus_drawing.stub_beside(keepout, (1, 0), "D[0..3]", D4, [keepout, everything])
-        is None
-    )
-
-
-def test_stub_beside_falls_back_when_free_space_is_off_the_group():
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    # Everything left of the group, level with it and 25 mm beyond, is taken;
-    # space is free only far above (beside another part of the sheet) or
-    # far to the left (more than a few steps away).
-    blocker = _rect(0.0, 25.4, 50.8, 88.9)
-    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout, blocker])
-    assert d is None
-
-
-def test_stub_beside_stays_level_with_group():
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    blocker = _rect(30.48, 45.72, 50.8, 58.42)  # upper half of the left side
-    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout, blocker])
-    assert d is not None
-    ys = [lab.y for lab in d.member_labels]
-    assert min(ys) <= keepout.y2 + 2 * 2.54 and max(ys) >= keepout.y1 - 2 * 2.54
-    assert d.bbox().x2 >= keepout.x1 - 5 * 2.54
 
 
 def _pin_row(n=4, x=50.8, y0=25.4, step=2.54, out=(1, 0)):
@@ -464,41 +372,3 @@ def test_boundary_stubs_warn_and_keep_default_lead_when_blocked(caplog):
     lead = d.bus_segments[0]
     assert abs(lead[2] - lead[0]) == pytest.approx(bus_drawing._default_lead("D[0..3]"))
     assert any("D[0..3]" in r.getMessage() for r in caplog.records)
-
-
-def _side_pins(side, names):
-    """Member pins ``(net, x, y, outward)`` on ``side`` of a 12.7 mm box at 50.8.
-
-    Pins run down (left/right side) or right (top/bottom side) in the order
-    of ``names``.
-    """
-    pins = []
-    for k, name in enumerate(names):
-        along = 53.34 + k * 2.54
-        if side == (1, 0):
-            pins.append((name, 63.5, along, side))
-        elif side == (-1, 0):
-            pins.append((name, 50.8, along, side))
-        elif side == (0, 1):
-            pins.append((name, along, 63.5, side))
-        else:
-            pins.append((name, along, 50.8, side))
-    return pins
-
-
-@pytest.mark.parametrize("side", [(1, 0), (-1, 0), (0, 1), (0, -1)])
-@pytest.mark.parametrize("names", [D4, D4[::-1]])
-def test_group_stub_entries_follow_pin_order(side, names):
-    keepout = _rect(50.8, 50.8, 63.5, 63.5)
-    pins = _side_pins(side, names)
-    members, align = bus_drawing.run_order(pins, side)
-    assert sorted(members) == sorted(names)
-    d = bus_drawing.stub_beside(
-        keepout, side, "D[0..3]", members, [keepout], align=align
-    )
-    assert d is not None
-    axis = 2 if side[0] else 1
-    pin_at = {p[0]: p[axis] for p in pins}
-    for lab in d.member_labels:
-        # Each entry's member label sits level with its own pin.
-        assert (lab.y if side[0] else lab.x) == pytest.approx(pin_at[lab.text])
