@@ -129,6 +129,16 @@ from .local_wiring.router import Router, Segment, WiringResult
 #: cleared by the row's bus offset (:meth:`SchematicWriter._skipped_wire_reach`).
 _MAX_SKIP_REACH: float = 25.4
 
+#: Lead variants a hub row tries, in order, as ``(far_end, along)``: the lead
+#: before the first pin turning away from the row, then continuing the bus
+#: line; then the same two at the last pin (:func:`bus_drawing.row_wiring`).
+_ROW_LEADS: Tuple[Tuple[bool, bool], ...] = (
+    (False, False),
+    (False, True),
+    (True, False),
+    (True, True),
+)
+
 
 #: Bus sheet pin: ``(x, y, bus label, members)``.
 StubPin = Tuple[float, float, str, List[str]]
@@ -2597,6 +2607,47 @@ class SchematicWriter:
         )
         return obstacles, keepouts
 
+    def _row_obstacles(self, exclude_refs: AbstractSet[str]) -> List[Rect]:
+        """Collision boxes for a row drawing: what is really drawn on the sheet.
+
+        Unlike :meth:`_bus_obstacles` this uses no symbol keep-outs with
+        pin-label and property margins: the real pin labels are already in
+        the sheet's labels (``layout_polish.content_rects``), so the margins
+        would count them twice and block rows that fit. Each regular
+        component's Reference and Value text is added at its library
+        default position (``kicad_sch_api`` places them there until layout
+        polish moves them). Routed groups' layout boxes count unless they
+        hold one of ``exclude_refs``.
+        """
+        from kicad_sch_api.core.property_positioning import get_property_position
+
+        from .layout_polish import _is_power_component, _property_rect, content_rects
+
+        obstacles = content_rects(
+            self.schematic, getattr(self, "_power_symbols_to_fix", None) or []
+        )
+        for comp in self.schematic.components:
+            if _is_power_component(comp):
+                continue  # content_rects already boxes its value
+            for name, text in (("Reference", comp.reference), ("Value", comp.value)):
+                if not text:
+                    continue
+                x, y, _ = get_property_position(
+                    comp.lib_id,
+                    name,
+                    (float(comp.position.x), float(comp.position.y)),
+                    float(comp.rotation or 0.0),
+                )
+                dx = x - float(comp.position.x)
+                justify = "left" if dx > 0.01 else "right" if dx < -0.01 else "center"
+                obstacles.append(_property_rect(x, y, str(text), justify))
+        obstacles.extend(
+            routed.layout.bbox
+            for routed in self._wiring_routed
+            if not exclude_refs & set(routed.layout.placed)
+        )
+        return obstacles
+
     def _bus_member_pins(
         self, refs: AbstractSet[str], members: Sequence[str]
     ) -> List[Tuple[str, str, str, float, float, Tuple[int, int]]]:
@@ -3443,9 +3494,11 @@ class SchematicWriter:
         removed = self._take_pin_labels(keys)
         if child_bus is not None:
             breakout = self._child_stub_members(child_bus, {label: on_row})
-            for along in (False, True):
+            for far_end, along in _ROW_LEADS:
                 drawing = bus_drawing.breakout_on_lead(
-                    bus_drawing.row_wiring(row, text, offset, lead=2.54, along=along),
+                    bus_drawing.row_wiring(
+                        row, text, offset, lead=2.54, along=along, far_end=far_end
+                    ),
                     breakout,
                 )
                 if self._row_fits(drawing, label, refs, pending, hierarchical=True):
@@ -3458,10 +3511,15 @@ class SchematicWriter:
                 f"Bus {label} at {sorted(refs)}: no room for the hierarchical "
                 f"label and breakout at the row; keeping the child stub"
             )
-        # Lead away from the row first; beside a close neighbour, along it.
-        for along in (False, True):
-            drawing = bus_drawing.row_wiring(row, text, offset, along=along)
+        # Lead away from the row first; beside a close neighbour, along it;
+        # then the same two from the row's far end.
+        for far_end, along in _ROW_LEADS:
+            drawing = bus_drawing.row_wiring(
+                row, text, offset, along=along, far_end=far_end
+            )
             if self._row_fits(drawing, label, refs, pending):
+                if far_end:
+                    logger.debug(f"Bus {text} at {sorted(refs)}: lead at the far end")
                 return drawing, rest, False
         self._restore_pin_labels(removed)
         logger.info(
@@ -3693,16 +3751,17 @@ class SchematicWriter:
     ) -> bool:
         """True if a row drawing for ``refs`` touches nothing on the sheet.
 
-        Its bus line, entries and labels must clear every box on the sheet
-        (except ``refs``' own label margins and group box, which it
-        replaces) and every pending drawing; its bus segments and member
+        Its bus line, entries and labels must clear every element drawn on
+        the sheet and every component's Reference and Value text
+        (:meth:`_row_obstacles`; ``refs``' own routed group box, which it
+        replaces, does not count) and every pending drawing; its bus segments and member
         wires must pass :func:`bus_drawing.segment_clear` (no symbol body,
         foreign pin or label point, and no touching or crossing another
         net's wire). With ``hierarchical=True`` the drawing is named by a
         hierarchical label at its anchor instead of its bus label, and that
         label's box must clear the same boxes.
         """
-        obstacles, _ = self._bus_obstacles(exclude_refs=refs)
+        obstacles = self._row_obstacles(refs)
         obstacles.extend(r for d in pending for r in bus_drawing.drawing_rects(d))
         rects = bus_drawing.drawing_rects(
             drawing, with_bus_label=not hierarchical, with_member_wires=False
@@ -3713,8 +3772,12 @@ class SchematicWriter:
                     drawing, bus_drawing.hierarchical_rotation(drawing)
                 )
             )
-        if any(r.intersects(o) for r in rects for o in obstacles):
-            logger.debug(f"Bus {label} row at {sorted(refs)} overlaps a sheet element")
+        hit = next(((r, o) for r in rects for o in obstacles if r.intersects(o)), None)
+        if hit is not None:
+            logger.debug(
+                f"Bus {drawing.bus_label.text} row at {sorted(refs)}: {hit[0]} "
+                f"overlaps a sheet element at {hit[1]}"
+            )
             return False
         router = self._bus_router(own=_drawing_segments(pending))
         # Same pseudo-net as _drawing_segments: keyed by the drawn text.

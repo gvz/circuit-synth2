@@ -1533,3 +1533,95 @@ def test_bus_free_sheet_pins_unchanged(tmp_path: Path, monkeypatch) -> None:
         for name, x, _, rot, justify in sheet["pins"]:
             assert rot == 0 and abs(x - sheet["x2"]) <= 1.27 + 1e-6, (name, x, rot)
             assert justify == "right", (name, justify)
+
+
+#: ATmega328P-P pins used by the MCU hub test: name -> symbol offset (x, y up).
+_MCU_PINS = {
+    "PB4": (15.24, 20.32),
+    "PB5": (15.24, 17.78),
+    "XTAL2/PB7": (15.24, 12.7),
+    "PC0": (15.24, 7.62),
+    "PC1": (15.24, 5.08),
+    "PC2": (15.24, 2.54),
+    "PC4": (15.24, -2.54),
+}
+MCU = dict(
+    symbol="MCU_Microchip_ATmega:ATmega328P-P", footprint="Package_DIP:DIP-28_W7.62mm"
+)
+CAP = dict(symbol="Device:C", footprint="Capacitor_SMD:C_0603_1608Metric")
+
+
+def _mcu_hub() -> Callable:
+    """Child MCU (ATmega328P-P) with two buses on its right pin column.
+
+    A[0..3] on PC0, PC1, PC2, PC4 (gap PC3) and B[0..2] on PB4, PB5, PB7
+    (gap PB6). PD0 and PD1 each carry a 10k and a 100n that local wiring
+    places in front of the column, below A's row. A's row fits only when the
+    collision check ignores the margin-inflated keep-outs of those
+    passives; B's row sits right above A's, so its lead fits only at its
+    far (top) end.
+    """
+
+    @circuit(name="mcu")
+    def mcu(adc, ctl):
+        u = Component(ref="U", **MCU)
+        for pin, n in zip(("PC0", "PC1", "PC2", "PC4"), adc):
+            u[pin] += n
+        for pin, n in zip(("PB4", "PB5", "XTAL2/PB7"), ctl):
+            u[pin] += n
+        ref = Net("REF_N")
+        for pin in ("PD0", "PD1"):
+            n = Net(f"N_{pin}")
+            u[pin] += n
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += ref
+            c = Component(ref="C", value="100n", **CAP)
+            c[1] += n
+            c[2] += ref
+        used = {"23", "24", "25", "27", "18", "19", "10", "2", "3"}
+        u.no_connect(*[str(k) for k in range(1, 29) if str(k) not in used])
+
+    @circuit(name="top")
+    def top():
+        adc = Bus("A", 4)
+        ctl = Bus("B", 3)
+        gnd = Net("GND_T")
+        for n in (*adc, *ctl):
+            r = Component(ref="R", value="1k", **R)
+            r[1] += n
+            r[2] += gnd
+        mcu(adc, ctl)
+
+    return top
+
+
+def test_mcu_hub_rows_wired_past_passives(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _mcu_hub, "mcuhub", draw_wires=True)
+
+    sch = (drawn / "mcu.kicad_sch").read_text()
+    pins = _symbol_pins(sch, MCU["symbol"], _MCU_PINS)
+    rows = {
+        "A[0..3]": {pins[p] for p in ("PC0", "PC1", "PC2", "PC4")},
+        "B[0..2]": {pins[p] for p in ("PB4", "PB5", "XTAL2/PB7")},
+    }
+    assert _count(sch, "bus_entry") == 7
+    for text, row in rows.items():
+        assert _wires_ending_at(sch, row) >= len(row), text
+        assert not (_label_points(sch, r"[AB]\d") & row), "pin-level member label left"
+        hier = _hier_at(sch, text)
+        hier_net = _bus_net_of(sch, hier)
+        on_net = [
+            e for e in _entry_starts(sch) if any(_on_seg_pt(e, s) for s in hier_net)
+        ]
+        assert len(on_net) == len(row), text
+        # The hierarchical label sits beside the chip, not in the left column.
+        assert hier[0] > max(x for x, _ in row), text
+    # B's lead leaves at its far (top) end: the label is above B's lowest pin.
+    assert _hier_at(sch, "B[0..2]")[1] < pins["XTAL2/PB7"][1]
+    assert bus_shape_problems(sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets

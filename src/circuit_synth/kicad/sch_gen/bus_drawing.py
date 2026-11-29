@@ -278,6 +278,9 @@ def label_at_lead_end(drawing: BusDrawing) -> BusDrawing:
     """
     (ax, ay), (cx, cy) = drawing.anchor, drawing.bus_segments[0][2:]
     toward = ((cx > ax) - (cx < ax), (cy > ay) - (cy < ay))
+    if toward == (0, 0):
+        logger.debug(f"Bus {drawing.bus_label.text}: zero-length lead; label kept")
+        return drawing
     label = LabelSpec(drawing.bus_label.text, ax, ay, _LABEL_ROTATION[toward])
     return dataclasses.replace(drawing, bus_label=label)
 
@@ -577,6 +580,7 @@ def row_wiring(
     offset: float,
     lead: Optional[float] = None,
     along: bool = False,
+    far_end: bool = False,
 ) -> BusDrawing:
     """Bus line beside a pin row, wired straight to each pin.
 
@@ -593,6 +597,14 @@ def row_wiring(
     label (anchored at C, text over the lead) and its far end is
     ``anchor``, where a routed bus joins.
 
+    With ``far_end=True`` the lead leaves at the other end of the row
+    instead: from the last entry's start on the bus line, away from the row
+    (or with ``along=True`` straight on along the run), and the bus line
+    runs from there back to the first entry. Entries, wires and member
+    labels are the same; the trunk still ends at an entry at both ends.
+    In the ``along`` form the bus label sits one pitch past the last entry
+    (the lead is one pitch longer), so its text clears that entry.
+
     Args:
         pins: The row, as accepted by :func:`pin_row` (any order).
         bus_label: The bus label text, e.g. ``"D[0..3]"``.
@@ -601,6 +613,8 @@ def row_wiring(
         lead: Lead length (default: just past the bus label text).
         along: Continue the bus line as the lead instead of turning away
             from the row (needs no room beyond the bus line).
+        far_end: Put the lead at the last pin's end of the row instead of
+            two pitches before the first pin.
 
     Returns:
         The drawing; entries, member wires and labels in run order.
@@ -621,12 +635,21 @@ def row_wiring(
             snap(p[2] + dy * offset + py * steps * _PITCH),
         )
 
-    cx, cy = bus_point(ordered[0], -2)
-    ex, ey = bus_point(ordered[-1], -1)  # the last entry: no overshoot
-    lx, ly = (-px, -py) if along else (dx, dy)
-    ax, ay = snap(cx + lx * lead), snap(cy + ly * lead)
+    if far_end:
+        cx, cy = bus_point(ordered[-1], -1)  # the lead leaves at the last entry
+        ex, ey = bus_point(ordered[0], -1)  # and the trunk ends at the first
+        lx, ly = (px, py) if along else (dx, dy)
+    else:
+        cx, cy = bus_point(ordered[0], -2)
+        ex, ey = bus_point(ordered[-1], -1)  # the last entry: no overshoot
+        lx, ly = (-px, -py) if along else (dx, dy)
+    # Far end, along the run: the label starts one pitch on, past the entry.
+    shift = _PITCH if far_end and along else 0.0
+    ax, ay = snap(cx + lx * (lead + shift)), snap(cy + ly * (lead + shift))
     segments = [(ax, ay, cx, cy), (cx, cy, ex, ey)]
-    label = LabelSpec(bus_label, cx, cy, _LABEL_ROTATION[(lx, ly)])
+    label = LabelSpec(
+        bus_label, snap(cx + lx * shift), snap(cy + ly * shift), _LABEL_ROTATION[(lx, ly)]
+    )
 
     step_x, step_y = snap((ox + px) * _PITCH), snap((oy + py) * _PITCH)
     toward_pin = _LABEL_ROTATION[(ox, oy)]

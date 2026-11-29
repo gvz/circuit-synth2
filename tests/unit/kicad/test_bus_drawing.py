@@ -703,3 +703,71 @@ def test_label_at_lead_end_moves_bus_label():
     assert moved.bus_label.rotation == 180.0
     assert moved.bus_label.text == "D[0..3]"
     assert dataclasses.replace(moved, bus_label=d.bus_label) == d
+
+
+def _gap_pins(out):
+    """Four member pins facing ``out`` with a skipped pin between D1 and D2."""
+    steps = (0, 1, 3, 4)
+    if out[0]:
+        return [(f"D{i}", 50.8, round(25.4 + 2.54 * s, 4), out) for i, s in enumerate(steps)]
+    return [(f"D{i}", round(50.8 + 2.54 * s, 4), 25.4, out) for i, s in enumerate(steps)]
+
+
+@pytest.mark.parametrize("along", [False, True])
+@pytest.mark.parametrize("out", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_row_wiring_far_end_lead(out, along):
+    pins = _gap_pins(out)
+    near = bus_drawing.row_wiring(pins, "D[0..3]", offset=7.62, along=along)
+    far = bus_drawing.row_wiring(
+        pins, "D[0..3]", offset=7.62, along=along, far_end=True
+    )
+    # Entries, member wires and labels are those of the near-end drawing.
+    assert far.entries == near.entries
+    assert far.member_wires == near.member_wires
+    assert far.member_labels == near.member_labels
+    first, last = far.entries[0][:2], far.entries[-1][:2]
+    lead, trunk = far.bus_segments
+    assert len(far.bus_segments) == 2
+    assert far.anchor == lead[:2]
+    # The lead leaves at the last entry; the trunk runs from it to the first.
+    assert lead[2:] == last
+    assert trunk == (*last, *first)
+    lead_dir = (
+        (lead[0] - lead[2]) / (abs(lead[0] - lead[2]) or 1),
+        (lead[1] - lead[3]) / (abs(lead[1] - lead[3]) or 1),
+    )
+    run = (last[0] - first[0], last[1] - first[1])
+    if along:  # the lead continues the trunk past the last entry
+        assert lead_dir[0] * run[0] + lead_dir[1] * run[1] > 0
+        assert lead_dir[0] * out[0] + lead_dir[1] * out[1] == 0
+    else:  # the lead leaves the row
+        assert lead_dir == out
+    # No free bus end past either end entry, except the lead's anchor.
+    ends = [p for s in far.bus_segments for p in (s[:2], s[2:])]
+    free = [p for p in ends if ends.count(p) == 1]
+    assert sorted(free) == sorted([far.anchor, first])
+    # The bus label lies on the lead, its text clear of the entries.
+    assert _on_seg((far.bus_label.x, far.bus_label.y), lead)
+    text = _label_text_rect(far.bus_label)
+    for ax, ay, sx, sy in far.entries:
+        box = (min(ax, ax + sx), min(ay, ay + sy), max(ax, ax + sx), max(ay, ay + sy))
+        assert not (
+            text.x1 < box[2] and box[0] < text.x2 and text.y1 < box[3] and box[1] < text.y2
+        )
+    assert all(_on_grid(v) for v in _all_coords(far))
+    # A breakout and the hierarchical label still go on the far-end lead.
+    d = bus_drawing.breakout_on_lead(
+        bus_drawing.row_wiring(
+            pins, "D[0..5]", offset=7.62, lead=2.54, along=along, far_end=True
+        ),
+        ["D4", "D5"],
+    )
+    assert d.bus_segments[0][2:] == last
+    assert d.anchor == d.bus_segments[0][:2]
+
+
+def test_label_at_lead_end_zero_length_lead_keeps_drawing():
+    d = bus_drawing.row_wiring(_pin_row(), "D[0..3]", offset=7.62, lead=2.54)
+    c = d.bus_segments[0][2:]
+    flat = dataclasses.replace(d, bus_segments=((*c, *c), *d.bus_segments[1:]), anchor=c)
+    assert bus_drawing.label_at_lead_end(flat) == flat
