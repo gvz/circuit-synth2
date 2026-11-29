@@ -24,6 +24,7 @@ from ...core.dependency_injection import (
 from .circuit_loader import assign_subcircuit_instance_labels, load_circuit_hierarchy
 from .collision_manager import SHEET_MARGIN, CollisionManager
 from .connection_aware_collision_manager import ConnectionAwareCollisionManager
+from .bus_labels import bus_aliases
 from .schematic_writer import SchematicWriter, write_schematic_file
 
 # Removed unused interface abstractions - using concrete implementation
@@ -1758,6 +1759,15 @@ class SchematicGenerator:
                         sheets.append([f"{c_name}.kicad_sch", c_name])
 
         pro_data["sheets"] = sheets
+
+        # Wide group buses are drawn as {ALIAS}; KiCad 10 reads the members
+        # from schematic.bus_aliases (the .kicad_sch no longer holds them).
+        aliases = bus_aliases(sub_dict.values())
+        if aliases:
+            schematic = pro_data.setdefault("schematic", {})
+            existing = schematic.get("bus_aliases") or {}
+            schematic["bus_aliases"] = {**existing, **aliases}
+            logger.info(f"Wrote bus aliases {sorted(aliases)} to {kicad_pro_path}")
 
         # Write updated .kicad_pro
         with open(kicad_pro_path, "w") as f:

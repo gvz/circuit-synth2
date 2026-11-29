@@ -216,6 +216,13 @@ called from `schematic_writer.generate_s_expr` after sheets are placed
 - **Aliases are verified before they are used.** If `kicad-cli` 10.0.4 does
   not resolve an alias read from `.kicad_pro` during ERC/netlist export,
   aliases are dropped and the full `{A_P A_N …}` label stays.
+  (Verified during Task 8: with `"schematic": {"bus_aliases": {"ETH0_MDI":
+  ["ETH0_MDI0_P", …]}}` in `.kicad_pro` and every label reading
+  `{ETH0_MDI}`, kicad-cli 10.0.4 ERC reports 0 violations and the netlist
+  equals the full-label one; without the entry ERC reports 48 violations
+  (`net_not_bus_member`, `isolated_pin_label`). Group buses with more than
+  4 members use the alias, named after the bus; a name shared by two group
+  buses with different members gets no alias.)
 - **Golden files change.** Schematic goldens that contain buses will change
   (new bus elements); they are regenerated once the stage passes ERC and the
   netlist comparison. Netlist goldens must not change.

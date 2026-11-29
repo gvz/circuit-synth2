@@ -15,7 +15,7 @@ from typing import Callable, Dict, FrozenSet, Tuple
 
 import pytest
 
-from circuit_synth import Bus, Component, Net, circuit
+from circuit_synth import Bus, Component, DifferentialBus, Net, circuit
 from circuit_synth.kicad.sch_gen import bus_drawing
 from circuit_synth.quality_assurance.schematic_eval.metrics import evaluate_schematic
 
@@ -688,3 +688,85 @@ def test_group_stubs_with_draw_wires(tmp_path: Path, monkeypatch) -> None:
     _, base_nets = _kicad_check(base, "top")
     assert erc == 0
     assert nets == base_nets
+
+
+def _diff_bus(make_bus: Callable[[], DifferentialBus]) -> Callable:
+    """``make_bus()`` on top (10k per leg) passed to a child (1k per leg)."""
+
+    @circuit(name="child")
+    def child(lanes):
+        gnd = Net("GND_C")
+        for pair in lanes:
+            for leg in pair:
+                r = Component(ref="R", value="1k", **R)
+                r[1] += leg
+                r[2] += gnd
+
+    @circuit(name="top")
+    def top():
+        lanes = make_bus()
+        gnd = Net("GND_T")
+        for pair in lanes:
+            for leg in pair:
+                r = Component(ref="R", value="10k", **R)
+                r[1] += leg
+                r[2] += gnd
+        child(lanes)
+
+    return top
+
+
+def _bus_aliases(project_dir: Path) -> dict:
+    """The ``schematic.bus_aliases`` of the project's ``.kicad_pro`` ({} if absent)."""
+    (pro,) = project_dir.glob("*.kicad_pro")
+    data = json.loads(pro.read_text())
+    return data.get("schematic", {}).get("bus_aliases") or {}
+
+
+def test_differential_bus_is_drawn(tmp_path: Path, monkeypatch) -> None:
+    def usb() -> Callable:
+        return _diff_bus(lambda: DifferentialBus("USB", lanes=("D",)))
+
+    base, drawn = _both(tmp_path, monkeypatch, usb, "dusb")
+
+    label = "{USB_D_P USB_D_N}"
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    child_sch = (drawn / "child.kicad_sch").read_text()
+    assert _count(top_sch, "bus_entry") == 2
+    assert _count(child_sch, "bus_entry") == 2
+    assert f'(pin "{label}"' in top_sch
+    assert f'(label "{label}"' in top_sch
+    assert f'(hierarchical_label "{label}"' in child_sch
+    assert _bus_aliases(drawn) == {}
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+    assert {"/USB_D_P", "/USB_D_N"} <= set(nets)
+
+
+def test_wide_group_bus_uses_alias(tmp_path: Path, monkeypatch) -> None:
+    def mdi() -> Callable:
+        return _diff_bus(lambda: DifferentialBus("ETH0_MDI", 4))
+
+    base, drawn = _both(tmp_path, monkeypatch, mdi, "dmdi")
+
+    members = [f"ETH0_MDI{i}_{s}" for i in range(4) for s in "PN"]
+    assert _bus_aliases(drawn) == {"ETH0_MDI": members}
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    child_sch = (drawn / "child.kicad_sch").read_text()
+    assert '(pin "{ETH0_MDI}"' in top_sch
+    assert '(label "{ETH0_MDI}"' in top_sch
+    assert '(hierarchical_label "{ETH0_MDI}"' in child_sch
+    full = "{" + " ".join(members) + "}"
+    assert full not in top_sch and full not in child_sch
+    assert _count(top_sch, "bus_entry") == 8
+    assert _count(child_sch, "bus_entry") == 8
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+    assert {f"/{m}" for m in members} <= set(nets)
+    assert all(len(nets[f"/{m}"]) == 2 for m in members)

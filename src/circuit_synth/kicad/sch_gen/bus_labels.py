@@ -1,15 +1,85 @@
 """Pure helpers that map bus member nets to KiCad vector bus labels."""
 
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from loguru import logger
 
 from circuit_synth.core.bus import BusRef
 
 from .sheet_pins import parent_instances, shared_net_names
 
+# Group buses with more members than this are drawn as ``{ALIAS}`` with the
+# member list stored once in the project file (``schematic.bus_aliases``).
+ALIAS_MAX_INLINE_MEMBERS = 4
+
 
 def _net_iter(nets: Any) -> Iterable[Any]:
     """Iterate nets given either a dict (by name) or an iterable of nets."""
     return nets.values() if isinstance(nets, dict) else nets
+
+
+def alias_label(ref: BusRef) -> Tuple[str, Optional[Tuple[str, List[str]]]]:
+    """Return the label text for ``ref`` and the bus alias it needs, if any.
+
+    A group bus with more than :data:`ALIAS_MAX_INLINE_MEMBERS` members is
+    drawn as ``{NAME}`` and needs the alias ``(NAME, members)``. Any other
+    bus keeps its own label (``D[0..3]`` or ``{A_P A_N}``) and no alias.
+    """
+    if ref.members is not None and len(ref.members) > ALIAS_MAX_INLINE_MEMBERS:
+        return "{" + ref.name + "}", (ref.name, list(ref.members))
+    return ref.label, None
+
+
+def _group_bus_refs(circuits: Iterable[Any]) -> List[BusRef]:
+    """Every distinct group bus (``members`` set) used by any of ``circuits``."""
+    found: Dict[Tuple[str, Tuple[str, ...]], BusRef] = {}
+    for circ in circuits:
+        for net in _net_iter(circ.nets):
+            bus = getattr(net, "bus", None)
+            if bus is not None and bus.members is not None:
+                found.setdefault((bus.name, bus.members), bus)
+    return [found[k] for k in sorted(found)]
+
+
+def bus_aliases(circuits: Iterable[Any]) -> Dict[str, List[str]]:
+    """Return alias name -> members for the wide group buses of ``circuits``.
+
+    The result is what goes into the project file's ``schematic.bus_aliases``.
+    A name used by two group buses with different members gets no alias (both
+    keep their full ``{...}`` label), so an alias never means two things.
+    """
+    aliases: Dict[str, List[str]] = {}
+    clashing = set()
+    for ref in _group_bus_refs(circuits):
+        _, alias = alias_label(ref)
+        if alias is None:
+            continue
+        name, members = alias
+        if name in aliases and aliases[name] != members:
+            clashing.add(name)
+        aliases.setdefault(name, members)
+    for name in sorted(clashing):
+        logger.warning(
+            f"Group buses named {name} have different members; "
+            f"keeping full member labels instead of the alias {{{name}}}"
+        )
+        del aliases[name]
+    return aliases
+
+
+def bus_label_texts(circuits: Iterable[Any]) -> Dict[str, str]:
+    """Return full group bus label -> text to draw, for buses drawn by alias.
+
+    Labels missing from the result are drawn unchanged.
+    """
+    circuits = list(circuits)
+    aliases = bus_aliases(circuits)
+    texts: Dict[str, str] = {}
+    for ref in _group_bus_refs(circuits):
+        text, alias = alias_label(ref)
+        if alias is not None and aliases.get(alias[0]) == alias[1]:
+            texts[ref.label] = text
+    return texts
 
 
 def collapse_bus_pins(pin_names: List[str], nets: Iterable[Any]) -> List[str]:

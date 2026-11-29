@@ -154,10 +154,12 @@ def test_differential_bus_indexed_parent_child_end_to_end(
     )
 
     proj = tmp_path / "dp_mdi"
-    expected_bus = (
-        "{ETH0_MDI0_P ETH0_MDI0_N ETH0_MDI1_P ETH0_MDI1_N "
-        "ETH0_MDI2_P ETH0_MDI2_N ETH0_MDI3_P ETH0_MDI3_N}"
-    )
+    # 8 members: drawn as the alias {ETH0_MDI}, members in the project file.
+    expected_bus = "{ETH0_MDI}"
+    pro = json.loads((proj / "top.kicad_pro").read_text())
+    assert pro["schematic"]["bus_aliases"] == {
+        "ETH0_MDI": [f"ETH0_MDI{i}_{s}" for i in range(4) for s in "PN"]
+    }
     top_sch = (proj / "top.kicad_sch").read_text()
     phy_sch = (proj / "phy.kicad_sch").read_text()
     assert top_sch.count(f'(pin "{expected_bus}"') == 1

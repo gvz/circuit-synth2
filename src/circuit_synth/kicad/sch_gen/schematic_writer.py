@@ -118,7 +118,7 @@ from .bus_drawing import (
     stub_left_of,
     stub_side,
 )
-from .bus_labels import buses_shared_with_parent, collapse_bus_pins
+from .bus_labels import buses_shared_with_parent, bus_label_texts, collapse_bus_pins
 from .sheet_pins import parent_instances, shared_net_names
 from .integrated_reference_manager import IntegratedReferenceManager
 from .local_wiring import plan as wiring_plan
@@ -1294,7 +1294,7 @@ class SchematicWriter:
 
                         # Find longest net or bus label name
                         bus_label_lengths = [
-                            len(net.bus.label)
+                            len(self._bus_text(net.bus.label))
                             for net in sub_circ.nets
                             if getattr(net, "bus", None) is not None
                         ]
@@ -1739,6 +1739,19 @@ class SchematicWriter:
             cached = globally_shared_net_names(self.all_subcircuits.values())
             self._globally_shared_net_names_cache = cached
         return cached
+
+    def _bus_text(self, label: str) -> str:
+        """Text to write for bus label ``label``: ``{ALIAS}`` for wide group buses.
+
+        ``label`` is a bus's own label (``BusRef.label``), which stays the key
+        everywhere else in the writer; only the written text is replaced (see
+        :func:`bus_labels.alias_label`). Any other text is returned unchanged.
+        """
+        texts = getattr(self, "_bus_label_texts_cache", None)
+        if texts is None:
+            texts = bus_label_texts(self.all_subcircuits.values())
+            self._bus_label_texts_cache = texts
+        return texts.get(label, label)
 
     def _add_no_connect_flags(self) -> None:
         """Put a KiCad no-connect flag on every pin marked with Component.no_connect()."""
@@ -2331,7 +2344,7 @@ class SchematicWriter:
                 {
                     "uuid": str(uuid_module.uuid4()),
                     "position": {"x": 25.4, "y": 15.24 + 2.54 * k},
-                    "text": ref.label,
+                    "text": self._bus_text(ref.label),
                     "rotation": rotation,
                     "size": 1.27,
                     "shape": "bidirectional",
@@ -2445,7 +2458,7 @@ class SchematicWriter:
                 {
                     "uuid": str(uuid_module.uuid4()),
                     "position": {"x": ax, "y": ay},
-                    "text": drawing.bus_label.text,
+                    "text": self._bus_text(drawing.bus_label.text),
                     "rotation": rotation,
                     "size": 1.27,
                     "shape": "bidirectional",
@@ -2454,7 +2467,9 @@ class SchematicWriter:
             )
         else:
             lab = drawing.bus_label
-            self._append_local_label(lab.text, lab.x, lab.y, lab.rotation)
+            self._append_local_label(
+                self._bus_text(lab.text), lab.x, lab.y, lab.rotation
+            )
 
     def _bus_group_plan(self) -> List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]]:
         """Buses whose member pins on this sheet sit in two or more groups.
@@ -3335,7 +3350,7 @@ class SchematicWriter:
                 # Create sheet pin
                 sheet_pin = SheetPin(
                     uuid=str(uuid_module.uuid4()),
-                    name=net_name,
+                    name=self._bus_text(net_name),
                     position=Point(pin_x - 1.27, pin_y),
                     # pin_type defaults to BIDIRECTIONAL
                     # size defaults to 1.27
@@ -3384,13 +3399,15 @@ class SchematicWriter:
                 if net_name in join_names:
                     join_label_rects.append(
                         bus_drawing.label_text_rect(
-                            bus_drawing.LabelSpec(net_name, pin_x, pin_y, 0.0)
+                            bus_drawing.LabelSpec(
+                                self._bus_text(net_name), pin_x, pin_y, 0.0
+                            )
                         )
                     )
                     sibling_join_label = Label(
                         uuid=str(uuid_module.uuid4()),
                         position=Point(pin_x, pin_y),
-                        text=net_name,
+                        text=self._bus_text(net_name),
                         label_type=LabelType.LOCAL,
                         rotation=0.0,
                     )

@@ -4,10 +4,49 @@ from types import SimpleNamespace as NS
 
 from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen.bus_labels import (
+    alias_label,
+    bus_aliases,
+    bus_label_texts,
     buses_shared_with_parent,
     collapse_bus_pins,
 )
 from circuit_synth.kicad.sch_gen.sheet_pins import shared_net_names
+
+
+def _group_nets(name, members):
+    refs = BusRef(name, len(members), 0, members=tuple(members))
+    return [NS(name=m, bus=refs) for m in members]
+
+
+def test_alias_label_keeps_narrow_buses():
+    narrow = BusRef("USB", 4, 0, members=("A_P", "A_N", "B_P", "B_N"))
+    assert alias_label(narrow) == (narrow.label, None)
+    vector = BusRef("D", 16, 0)
+    assert alias_label(vector) == ("D[0..15]", None)
+
+
+def test_alias_label_names_wide_group_buses():
+    members = tuple(f"L{i}_{s}" for i in range(3) for s in "PN")
+    assert alias_label(BusRef("LANE", 6, 0, members=members)) == (
+        "{LANE}",
+        ("LANE", list(members)),
+    )
+
+
+def test_bus_aliases_from_circuits():
+    wide = [f"M{i}_{s}" for i in range(3) for s in "PN"]
+    circ = _circ("c", _group_nets("MDI", wide) + _group_nets("U", ["U_P", "U_N"]))
+    assert bus_aliases([circ, circ]) == {"MDI": wide}
+    full = "{" + " ".join(wide) + "}"
+    assert bus_label_texts([circ]) == {full: "{MDI}"}
+
+
+def test_clashing_alias_names_keep_full_labels():
+    a = [f"A{i}_{s}" for i in range(3) for s in "PN"]
+    b = [f"B{i}_{s}" for i in range(3) for s in "PN"]
+    circs = [_circ("a", _group_nets("X", a)), _circ("b", _group_nets("X", b))]
+    assert bus_aliases(circs) == {}
+    assert bus_label_texts(circs) == {}
 
 
 def _bus_nets(name, width, indices=None):
