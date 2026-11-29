@@ -1,9 +1,9 @@
 (export (version "E")
     (design
       (source "test_schematic.kicad_sch")
-      (date "2025-10-28T01:20:22-0700")
+      (date "2026-11-23T22:03:35+0100")
       (tool "Circuit-Synth Exporter v0.1.0")
-      (sheet (number "1") (name "root") (tstamps "/0361b741-3560-4ab8-8541-7b41cb63de19/")
+      (sheet (number "1") (name "root") (tstamps "/f1cb6fba-4e76-4e57-b49e-634d329ddc26/")
       (title_block
         (title)
         (company)
@@ -34,7 +34,7 @@
       (property (name "ki_keywords") (value "LED diode"))
       (property (name "ki_fp_filters") (value "LED* LED_SMD:* LED_THT:*"))
       (sheetpath (names "/") (tstamps "/"))
-      (tstamps "24bc3071-7ff8-425e-8ef6-35d0132ab66b"))
+      (tstamps "e6fc0da0-0f5b-4d5d-860d-929eb363ead4"))
     (comp (ref "R1")
       (value "10k")
       (footprint "Resistor_SMD:R_0603_1608Metric")
@@ -49,7 +49,7 @@
       (property (name "ki_keywords") (value "R res resistor"))
       (property (name "ki_fp_filters") (value "R_*"))
       (sheetpath (names "/") (tstamps "/"))
-      (tstamps "93a89f80-c4f9-42d2-98ef-9df95bb4c3d9"))
+      (tstamps "b630a928-8892-4169-8d07-c23789e98f22"))
     (comp (ref "U1")
       (value "ESP32-C6-MINI-1")
       (footprint "RF_Module:ESP32-C6-MINI-1")
@@ -64,7 +64,7 @@
       (property (name "ki_keywords") (value "Radio BT ESP Espressif"))
       (property (name "ki_fp_filters") (value "ESP32?C6?MINI?1*"))
       (sheetpath (names "/") (tstamps "/"))
-      (tstamps "7db80c20-e176-4743-9ea8-3ff4f9179dd2")))
+      (tstamps "bf6de59b-b1ce-48e5-a35d-4fc0eb72c257")))
     (libparts
     (libpart (lib "Device") (part "LED")
       (description "Light emitting diode")
@@ -163,9 +163,9 @@
         (pin (num "53") (name "GND") (type "passive")))))
     (libraries
     (library (logical "Device")
-      (uri "/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols//Device.kicad_sym"))
+      (uri "/usr/share/kicad/symbols//Device.kicad_sym"))
     (library (logical "RF_Module")
-      (uri "/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols//RF_Module.kicad_sym")))
+      (uri "/usr/share/kicad/symbols//RF_Module.kicad_sym")))
     (nets
     (net (code "1") (name "+3V3")
           (node (ref "U1") (pin "3") (pintype "power_in") (pinfunction "3V3")))

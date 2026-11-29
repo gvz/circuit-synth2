@@ -29,19 +29,7 @@ See [PROFESSIONAL_QUALITY_STANDARDS.md](https://github.com/circuit-synth/claude-
 
 ## 🎯 Core Development Philosophy
 
-### 1. GitHub Issue-Driven Development
-
-All work starts with a GitHub issue:
-
-1. **Create/select issue** - Check existing issues or create new one
-2. **Break down** - Issue describes the goal; we break into small subtasks
-3. **Work on subtask** - One focused task at a time
-4. **Reference in commits** - `fix: Correct Text class parameters (#238)`
-5. **Close with verification** - Issue closes when task is done and tested
-
-**Why:** Keeps work visible, context survives across sessions, enables focused problem-solving.
-
-### 2. Test-First Mentality (MANDATORY)
+### 1. Test-First Mentality (MANDATORY)
 
 Never commit untested code.
 
@@ -68,7 +56,7 @@ class Potentiometer(Component):
 
 **Why:** Test documents expected behavior, provides safety net for changes, catches regressions.
 
-### 3. Iterative Cycle Pattern (CORE)
+### 2. Iterative Cycle Pattern (CORE)
 
 **Do NOT write large amounts of code, then test once.**
 **DO work in tight iterative cycles: Add Logs → Run → Observe → Repeat**
@@ -91,7 +79,7 @@ Result: Deep understanding + confident implementation
 #### Example: 8-Cycle Bug Investigation
 
 ```
-Issue #238: Text class parameters incorrect
+Bug: Text class parameters incorrect
 
 Cycle 1: Add logs to see what's being called
   ↓ Run test, observe logs
@@ -224,19 +212,19 @@ Work in small, independently releasable chunks.
 
 ### Typical Small Batch (15-30 minutes)
 
-1. **Read/create GitHub issue** describing the work (2 min)
+1. **Define the work** in one or two sentences (2 min)
 2. **Write failing test** capturing desired behavior (3 min)
 3. **Implement with cycles** - investigate, understand, code (10-15 cycles, ~15 min)
 4. **Verify test passes** - all tests green (2 min)
 5. **Clean up logs** - remove 🔍 temporary logs (1 min)
-6. **Commit with issue reference** - `fix: Short description (#123)` (1 min)
+6. **Commit** - `fix: Short description` (1 min)
 7. **Release to PyPI** - patch version bump if stable (2 min)
 8. **Verify installation** - fresh venv install test (2 min)
 
 ### Example: Adding Potentiometer Component (30 min)
 
 ```
-Issue #245: Add Potentiometer component support
+Task: Add Potentiometer component support
 
 Setup (5 min, 3 cycles):
   Cycle 1: Add logs to existing Resistor class to understand pattern
@@ -264,21 +252,19 @@ Implementation (15 min, 5 cycles):
     ↓ Run test, observe: still passing, output clean
 
 Cleanup & Release (5 min):
-  Commit: "feat: Add Potentiometer component support (#245)"
+  Commit: "feat: Add Potentiometer component support"
   PyPI: Release as patch (0.2.3 → 0.2.4)
   Verify: Fresh install test in new venv
 
 Total: 13 cycles in ~30 minutes (2.3 min per cycle)
 ```
 
-### Breaking Down Larger Issues
+### Breaking Down Larger Work
 
-If an issue is too big for 30 minutes:
-1. **Create subtask issues** with smaller scope
-2. **Work on one subtask per session** (15-30 min)
-3. **Each subtask is independently releasable**
-4. **Reference parent issue** in subtask (e.g., "Part of #240")
-5. **Close parent issue** only when all subtasks done
+If a task is too big for 30 minutes:
+1. **Split into smaller tasks**
+2. **Work on one task per session** (15-30 min)
+3. **Each task is independently releasable**
 
 ---
 
@@ -292,20 +278,18 @@ When requirements are ambiguous or need validation:
 - **Discuss approach** - Ask questions, explore options
 - **Validate assumptions** - Confirm understanding
 - **Break down together** - Plan small tasks
-- **Create issues together** - Structure the work
 
 **Trigger:** "I'm not sure how to approach this" or complex requirements
 
 ### Autonomous Mode (For Clear Tasks)
 
 When requirements are well-defined and clear:
-- **Create GitHub issues** - Reference what will be done
 - **Implement independently** - Use cycles and logs
 - **Run full verification** - Tests, quality checks, formatting
 - **Propose commits** - Self-validate before asking
 - **Continue momentum** - Don't wait between cycles
 
-**Trigger:** Clear GitHub issue exists, or simple bug fix with obvious solution
+**Trigger:** Clear task definition, or simple bug fix with obvious solution
 
 ### Hybrid Mode (Complex Features)
 
@@ -535,45 +519,10 @@ circuit-synth/
 
 1. **Identify root cause** - Is the bug in circuit-synth or the API library?
 2. **If in API library:**
-   ```bash
-   # Create GitHub issue in library repo
-   gh issue create --repo circuit-synth/kicad-sch-api \
-     --title "Bug: Position.to_dict() missing angle field" \
-     --body "Root cause analysis...
-
-   Minimal reproduction:
-   \`\`\`python
-   pos = Position(x=10, y=20, angle=45)
-   result = pos.to_dict()
-   # Expected: {'x': 10, 'y': 20, 'angle': 45}
-   # Actual: {'x': 10, 'y': 20}  # Missing 'angle'
-   \`\`\`
-
-   Impact: circuit-synth issue #XXX blocked
-   "
-
-   # Clone and fix in that repo
-   git clone https://github.com/circuit-synth/kicad-sch-api.git
-   cd kicad-sch-api
-
-   # Create branch and fix with test-first approach
-   git checkout -b fix/position-angle-serialization
-   # ... write test, implement fix, verify
-
-   # Create PR in upstream repo
-   gh pr create --fill
-
-   # After merge: Release new version to PyPI
-   # (Maintainer will handle this)
-
-   # Update circuit-synth dependency
-   cd ../circuit-synth
-   # In pyproject.toml: kicad-sch-api>=1.2.3
-   poetry update kicad-sch-api
-
-   # Verify fix works in circuit-synth
-   pytest tests/test_that_was_blocked.py
-   ```
+   - Fix and test it in a local checkout of kicad-sch-api (test-first)
+   - Release a new kicad-sch-api version
+   - Bump the dependency in `pyproject.toml` (e.g. `kicad-sch-api>=1.2.3`)
+   - Verify the fix in circuit-synth
 
 3. **If in circuit-synth:**
    - Fix it here as normal
@@ -582,7 +531,7 @@ circuit-synth/
 **Example scenario:**
 
 ```
-Issue: "Component positions not serializing correctly"
+Problem: "Component positions not serializing correctly"
 
 Investigation reveals:
 - circuit-synth calls kicad-sch-api's Position.to_dict()
@@ -623,7 +572,7 @@ All development follows test-first:
 3. **Version bump** - patch/minor/major as appropriate
 4. **Release to PyPI** - `poetry publish`
 5. **Verify installation** - Fresh venv test
-6. **Create next issue** - Plan next small batch
+6. **Plan next small batch**
 
 ### Regression Test Suite
 
@@ -648,9 +597,8 @@ Should show:
 You have 45 minutes available. You want to fix a bug.
 
 ```
-T=0 min: Open GitHub
-  → Find issue #238: "Text class parameters incorrect"
-  → Create local branch: git checkout -b fix/issue-238
+T=0 min: Start
+  → Bug: "Text class parameters incorrect"
 
 T=2 min: Plan with cycles
   → This is a 30-min task (8 cycles expected)
@@ -675,7 +623,7 @@ T=30 min: Verification
     - Security scan
 
 T=35 min: Commit
-  → git commit -m "fix: Correct Text class parameters (#238)"
+  → git commit -m "fix: Correct Text class parameters"
   → All verification threads reporting: ✓ PASSED
 
 T=40 min: Release
@@ -684,8 +632,7 @@ T=40 min: Release
   → Verify installation in fresh venv: ✓ SUCCESS
 
 T=45 min: Done
-  → Create issue for next task
-  → Push branch, create PR if desired
+  → Plan next task
   → Take a break!
 ```
 
@@ -693,16 +640,15 @@ T=45 min: Done
 
 ## 💡 Key Principles Summary
 
-1. **GitHub Issues Drive Work** - All work starts with an issue
-2. **Test First** - Never untested code
-3. **Iterative Cycles** - Tight 2-3 min cycles with logs
-4. **Log-Driven Investigation** - Observe behavior, don't assume
-5. **Small Batches** - 15-30 min independently releasable chunks
-6. **Frequent Releases** - Small changes released to PyPI regularly
-7. **Multi-Threaded** - Parallel verification while developing
-8. **Continuous Validation** - Tests, quality checks, security scans
-9. **Burst-Friendly** - Small tasks fit intermittent availability
-10. **Autonomous Within Bounds** - Work independently on clear issues
+1. **Test First** - Never untested code
+2. **Iterative Cycles** - Tight 2-3 min cycles with logs
+3. **Log-Driven Investigation** - Observe behavior, don't assume
+4. **Small Batches** - 15-30 min independently releasable chunks
+5. **Frequent Releases** - Small changes released to PyPI regularly
+6. **Multi-Threaded** - Parallel verification while developing
+7. **Continuous Validation** - Tests, quality checks, security scans
+8. **Burst-Friendly** - Small tasks fit intermittent availability
+9. **Autonomous Within Bounds** - Work independently on clear tasks
 
 ---
 

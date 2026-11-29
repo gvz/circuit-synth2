@@ -1,0 +1,37 @@
+(kicad_sch
+	(version 20250114)
+	(generator "circuit_synth")
+	(generator_version "0.8.36")
+	(uuid "7ef2a77d-ae59-471a-be8e-932a67f9f2a6")
+	(paper "A4")
+	(title_block
+		(title "main")
+	)
+	(lib_symbols)
+	(text_box "Generated circuit from KiCad"
+		(exclude_from_sim no)
+		(at 184 110 0)
+		(size 80 30)
+		(margins 1 1 1 1)
+		(stroke
+			(width 0)
+			(type solid)
+		)
+		(fill
+			(type none)
+		)
+		(effects
+			(font
+				(size 1.2 1.2)
+			)
+			(justify left top)
+		)
+		(uuid "af5f3ab2-1cfe-4e02-b7c8-5c7a49b49e45")
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)
