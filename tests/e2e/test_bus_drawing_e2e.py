@@ -556,11 +556,85 @@ def test_hub_pins_wired_in_child(tmp_path: Path, monkeypatch) -> None:
     assert m, "child has no D[0..3] hierarchical label"
     hier = (round(float(m.group(1)), 2), round(float(m.group(2)), 2))
     from_hier = _bus_net_of(sch, hier)
+    # This design routes: bus segments join the hierarchical label's stub to
+    # the row's bus line, reaching every entry.
     routed = all(any(_on_seg_pt(e, s) for s in from_hier) for e in _entry_starts(sch))
-    if not routed:
-        entry_bus = _bus_net_of(sch, _entry_starts(sch)[0])
-        labels = _label_points(sch, r"D\[0\.\.3\]")
-        assert any(_on_seg_pt(p, s) for p in labels for s in entry_bus)
+    assert routed, "bus not routed from the hierarchical label to the row"
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def _parent_hub() -> Callable:
+    """Parent J (Conn_01x04) holds D0..D3; the bus continues into a child."""
+
+    @circuit(name="child")
+    def child(data):
+        gnd = Net("GND_C")
+        for n in data:
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 4)
+        j = Component(ref="J", **CONN4)
+        for i, n in enumerate(data):
+            j[i + 1] += n
+        child(data)
+
+    return top
+
+
+def _sheet_pin_stub_start(sch: str, name: str) -> tuple:
+    """Bus end point at the sheet pin ``name`` (within 1.3 mm of the pin).
+
+    The sheet pin is written 1.27 mm inside the sheet edge; its stub starts
+    on the edge.
+    """
+    m = re.search(rf'\(pin "{re.escape(name)}" \w+\s+\(at {_NUM} {_NUM}', sch, re.S)
+    assert m, f"no sheet pin {name}"
+    px, py = float(m.group(1)), float(m.group(2))
+    near = [
+        p
+        for p in _bus_endpoints(sch)
+        if abs(p[0] - px) <= 1.3 and abs(p[1] - py) < 1e-6
+    ]
+    assert near, f"no bus starts at sheet pin {name}"
+    return near[0]
+
+
+def test_parent_hub_pins_wired(tmp_path: Path, monkeypatch) -> None:
+    """Parent-side hub: J's pins wired at a row, the sheet-pin stub bare.
+
+    The sheet-pin stub sits too close to the row's lead for a 1-3 leg bus
+    path (both bus label texts are in the way), so the two join through
+    their shared D[0..3] label: the label fallback.
+    """
+    base, drawn = _both(tmp_path, monkeypatch, _parent_hub, "ph", draw_wires=True)
+
+    sch = (drawn / "top.kicad_sch").read_text()
+    pins = _connector_pins(sch)
+    assert len(pins) == 4
+    assert _wires_ending_at(sch, pins) == 4
+    assert not (_label_points(sch, r"D\d") & pins), "pin-level member label left"
+    # Only the row has entries: the sheet-pin stub dropped the row-wired members.
+    assert _count(sch, "bus_entry") == 4
+
+    sheet_bus = _bus_net_of(sch, _sheet_pin_stub_start(sch, "D[0..3]"))
+    assert sheet_bus, "no bus stub at the sheet pin"
+    entries = _entry_starts(sch)
+    assert not any(
+        _on_seg_pt(e, s) for e in entries for s in sheet_bus
+    ), "sheet-pin stub has entries or got routed to the row"
+    # Label fallback: one D[0..3] label on each of the two buses.
+    labels = _label_points(sch, r"D\[0\.\.3\]")
+    entry_bus = _bus_net_of(sch, entries[0])
+    assert sum(any(_on_seg_pt(p, s) for s in sheet_bus) for p in labels) == 1
+    assert sum(any(_on_seg_pt(p, s) for s in entry_bus) for p in labels) == 1
 
     erc, nets = _kicad_check(drawn, "top")
     _, base_nets = _kicad_check(base, "top")
