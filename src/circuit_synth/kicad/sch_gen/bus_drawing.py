@@ -12,6 +12,7 @@ Layout for ``outward=(1, 0)`` (the run turns toward +y)::
                         |
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import AbstractSet, Dict, List, Optional, Sequence, Set, Tuple
@@ -27,6 +28,8 @@ from circuit_synth.kicad.sch_gen.local_wiring.router import (
     _estimate_label_rect,
     paths,
 )
+
+logger = logging.getLogger(__name__)
 
 Seg = Tuple[float, float, float, float]
 
@@ -93,8 +96,9 @@ def members_with_pins(
     """Return the members of ``bus`` that lead somewhere on this sheet.
 
     A member leads somewhere when its net is in ``pinned_nets``: the caller
-    puts there the nets with a component pin on the sheet and, for a child's
-    own stub, the nets that continue into a child sheet of it. The result is
+    puts there the nets with a component pin on the sheet. A member that
+    only passes through the sheet into a child sheet gets no entry (KiCad
+    reports its member label as dangling); the bus label carries it. The result is
     in bus order (index for a vector bus, ``bus.members`` for a group bus);
     names not found in that order keep their given order after the rest.
 
@@ -271,12 +275,15 @@ def boundary_stubs(
     crosses the rows of the pins below it. Stubs are built bottom-up; each
     lead starts at the default length and grows by 2.54 mm until the stub's
     boxes (:func:`drawing_rects`) clear ``obstacles`` (e.g. the labels of
-    neighbour pins) and every stub below it.
+    neighbour pins, components, other sheets) and every stub below it.
 
     Args:
-        pins: ``(x, y, bus_label, members)`` per bus sheet pin.
+        pins: ``(x, y, bus_label, members)`` per bus sheet pin; ``bus_label``
+            is the text drawn (it sets the default lead).
         obstacles: Boxes the stubs must not touch.
-        max_lead: Give up growing at this lead and keep the last try.
+        max_lead: Give up growing at this lead: the stub then keeps its
+            default lead (a longer one would only cross more of the sheet)
+            and a warning is logged.
 
     Returns:
         One drawing per pin, in the order of ``pins``.
@@ -290,8 +297,16 @@ def boundary_stubs(
         while True:
             drawing = stub((x, y), (1, 0), label, members, lead)
             rects = drawing_rects(drawing)
-            clear = not any(r.intersects(o) for r in rects for o in placed)
-            if clear or lead >= max_lead:
+            if not any(r.intersects(o) for r in rects for o in placed):
+                break
+            if lead >= max_lead:
+                logger.warning(
+                    f"No free space for the {label} bus stub at sheet pin "
+                    f"({x}, {y}) within a {max_lead} mm lead; keeping the "
+                    f"default lead, it touches another element"
+                )
+                drawing = stub((x, y), (1, 0), label, members)
+                rects = drawing_rects(drawing)
                 break
             lead += _PITCH
         placed.extend(rects)
@@ -360,6 +375,43 @@ def stub_side(
         if key in counts:
             counts[key] += 1
     return max(_SIDE_ORDER, key=lambda side: counts[side])
+
+
+def run_order(
+    pins: Sequence[Tuple[str, float, float, Tuple[int, int]]],
+    side: Tuple[int, int],
+) -> Tuple[List[str], float]:
+    """Members of a group stub in entry order, and where the first one goes.
+
+    A :func:`stub_beside` stub on ``side`` lays its entries along a run
+    that turns toward ``(side_y, -side_x)``: up beside a right side, down
+    beside a left side, right below the group and left above it. Members
+    are ordered by their pins along that run, so each entry sits level
+    with its own pin whichever way the pins are numbered.
+
+    Args:
+        pins: ``(member net, x, y, outward)`` per member pin of the group.
+        side: The side the stub goes on (see :func:`stub_side`).
+
+    Returns:
+        ``(members, align)``: the member names in run order, and the
+        coordinate along the side (y for a left or right side, x otherwise)
+        of the first member's pin, for :func:`stub_beside`'s ``align``.
+    """
+    axis = 2 if side[0] else 1
+    turn = -side[0] if side[0] else side[1]
+    members = list(dict.fromkeys(p[0] for p in pins))
+    on_side = [p for p in pins if (int(p[3][0]), int(p[3][1])) == tuple(side)]
+    # Position along the run of each member's first pin; a member with no
+    # pin on the side is placed by its other pins.
+    keys: Dict[str, float] = {}
+    for name in members:
+        own = [p for p in on_side if p[0] == name] or [p for p in pins if p[0] == name]
+        keys[name] = min(turn * p[axis] for p in own)
+    ordered = sorted(members, key=lambda name: keys[name])
+    coords = [p[axis] for p in on_side or pins]
+    align = min(coords) if turn > 0 else max(coords)
+    return ordered, align
 
 
 def stub_beside(

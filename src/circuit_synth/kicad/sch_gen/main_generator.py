@@ -24,7 +24,7 @@ from ...core.dependency_injection import (
 from .circuit_loader import assign_subcircuit_instance_labels, load_circuit_hierarchy
 from .collision_manager import SHEET_MARGIN, CollisionManager
 from .connection_aware_collision_manager import ConnectionAwareCollisionManager
-from .bus_labels import bus_aliases
+from .bus_labels import bus_aliases, merge_bus_aliases
 from .schematic_writer import SchematicWriter, write_schematic_file
 
 # Removed unused interface abstractions - using concrete implementation
@@ -1764,9 +1764,7 @@ class SchematicGenerator:
         # from schematic.bus_aliases (the .kicad_sch no longer holds them).
         aliases = bus_aliases(sub_dict.values())
         if aliases:
-            schematic = pro_data.setdefault("schematic", {})
-            existing = schematic.get("bus_aliases") or {}
-            schematic["bus_aliases"] = {**existing, **aliases}
+            merge_bus_aliases(pro_data, aliases)
             logger.info(f"Wrote bus aliases {sorted(aliases)} to {kicad_pro_path}")
 
         # Write updated .kicad_pro

@@ -67,6 +67,34 @@ def bus_aliases(circuits: Iterable[Any]) -> Dict[str, List[str]]:
     return aliases
 
 
+def merge_bus_aliases(pro_data: Dict[str, Any], aliases: Dict[str, List[str]]) -> None:
+    """Write ``aliases`` into a loaded ``.kicad_pro`` dict, in place.
+
+    They go to ``schematic.bus_aliases``; a missing or null ``schematic``
+    or ``bus_aliases`` entry is created. Aliases already there under other
+    names are kept. One under the same name with different members is
+    replaced, since the drawn ``{NAME}`` labels need these members, and a
+    warning is logged.
+
+    Args:
+        pro_data: The parsed project file.
+        aliases: Alias name -> members (see :func:`bus_aliases`).
+    """
+    schematic = pro_data.get("schematic")
+    if not isinstance(schematic, dict):
+        schematic = pro_data["schematic"] = {}
+    existing = schematic.get("bus_aliases")
+    if not isinstance(existing, dict):
+        existing = {}
+    for name, members in sorted(aliases.items()):
+        if name in existing and list(existing[name]) != list(members):
+            logger.warning(
+                f"Replacing the project's bus alias {name} {existing[name]} with "
+                f"the generated one {members}"
+            )
+    schematic["bus_aliases"] = {**existing, **aliases}
+
+
 def bus_label_texts(circuits: Iterable[Any]) -> Dict[str, str]:
     """Return full group bus label -> text to draw, for buses drawn by alias.
 

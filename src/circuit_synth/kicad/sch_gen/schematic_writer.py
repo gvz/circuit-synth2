@@ -2402,6 +2402,9 @@ class SchematicWriter:
         ``hierarchical=True``, by a bidirectional hierarchical label at
         ``drawing.anchor`` pointing away from the bus.
 
+        Every drawing is built from the drawn bus text (:meth:`_bus_text`,
+        e.g. ``{ALIAS}``), so its geometry matches what is written.
+
         Args:
             drawing: Stub geometry in sheet coordinates.
             hierarchical: True on a child sheet (the stub carries the sheet's
@@ -2458,7 +2461,7 @@ class SchematicWriter:
                 {
                     "uuid": str(uuid_module.uuid4()),
                     "position": {"x": ax, "y": ay},
-                    "text": self._bus_text(drawing.bus_label.text),
+                    "text": drawing.bus_label.text,
                     "rotation": rotation,
                     "size": 1.27,
                     "shape": "bidirectional",
@@ -2467,9 +2470,7 @@ class SchematicWriter:
             )
         else:
             lab = drawing.bus_label
-            self._append_local_label(
-                self._bus_text(lab.text), lab.x, lab.y, lab.rotation
-            )
+            self._append_local_label(lab.text, lab.x, lab.y, lab.rotation)
 
     def _bus_group_plan(self) -> List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]]:
         """Buses whose member pins on this sheet sit in two or more groups.
@@ -2567,14 +2568,6 @@ class SchematicWriter:
         )
         return obstacles, keepouts
 
-    def _member_pin_positions(
-        self, refs: AbstractSet[str], members: Sequence[str]
-    ) -> List[Tuple[float, float, Tuple[int, int]]]:
-        """``(x, y, outward)`` of every pin of ``refs`` on a net in ``members``."""
-        return [
-            (x, y, out) for _, _, _, x, y, out in self._bus_member_pins(refs, members)
-        ]
-
     def _bus_member_pins(
         self, refs: AbstractSet[str], members: Sequence[str]
     ) -> List[Tuple[str, str, str, float, float, Tuple[int, int]]]:
@@ -2659,7 +2652,11 @@ class SchematicWriter:
                 boxes = [keepouts[r] for r in sorted(refs) if r in keepouts]
                 if frozenset(refs) in group_boxes:
                     boxes.append(group_boxes[frozenset(refs)])
-                pins = self._member_pin_positions(refs, members)
+                member_pins = [
+                    (net, x, y, out)
+                    for _, _, net, x, y, out in self._bus_member_pins(refs, members)
+                ]
+                pins = [(x, y, out) for _, x, y, out in member_pins]
                 if not boxes or not pins:
                     logger.warning(
                         f"No geometry for group {sorted(refs)} of bus "
@@ -2670,16 +2667,16 @@ class SchematicWriter:
                 for box in boxes[1:]:
                     keepout = keepout.union(box)
                 side = stub_side(pins)
-                # The run turns toward (sy, -sx): start it at the member pin
-                # furthest against that turn, so entry rows face the pins.
-                axis = 1 if side[0] else 0
-                turn = -side[0] if side[0] else side[1]
-                coords = [pin[axis] for pin in pins if pin[2] == side] or [
-                    pin[axis] for pin in pins
-                ]
-                align = min(coords) if turn > 0 else max(coords)
+                # Entries follow the member pins along the stub's run, so
+                # each sits level with its pin on every side.
+                ordered, align = bus_drawing.run_order(member_pins, side)
                 drawing = stub_beside(
-                    keepout, side, bus.label, members, obstacles, align=align
+                    keepout,
+                    side,
+                    self._bus_text(bus.label),
+                    ordered,
+                    obstacles,
+                    align=align,
                 )
                 if drawing is None:
                     logger.warning(
@@ -2704,10 +2701,10 @@ class SchematicWriter:
         left of everything already on the sheet (components, labels, wires,
         child sheets and group stubs), stacked top to bottom; layout polish
         later shifts the sheet back inside the frame. A boundary stub has an
-        entry and member label for every member with a pin on this sheet or
-        one that continues into a child sheet of it, unless the bus has
-        group stubs here: then it is drawn bare, so no member gets its entry
-        twice. With ``bus_drawing.ENABLED`` False the free-floating
+        entry and member label for every member with a pin on this sheet
+        (a member only passing through into a child sheet stays inside the
+        bus), unless the bus has group stubs here: then it is drawn bare, so
+        no member gets its entry twice. With ``bus_drawing.ENABLED`` False the free-floating
         hierarchical labels of earlier versions are written instead.
 
         Stage 2 (``draw_wires=True``, :meth:`_plan_bus_rows`): a group
@@ -2774,7 +2771,9 @@ class SchematicWriter:
             if isinstance(self.circuit.nets, dict)
             else self.circuit.nets
         )
-        pinned = self._pinned_net_names(include_child_sheets=True)
+        # Members passing through into a child sheet get no entry (spec
+        # ruling R5: KiCad flags their labels as dangling).
+        pinned = self._pinned_net_names(include_child_sheets=False)
         content = _compute_content_bounds(
             self.schematic, getattr(self, "_power_symbols_to_fix", None) or []
         )
@@ -2794,7 +2793,9 @@ class SchematicWriter:
             members = (
                 [] if ref.label in grouped else members_with_pins(ref, names, pinned)
             )
-            drawing, extent = stub_left_of(right_x, top_y, ref.label, members)
+            drawing, extent = stub_left_of(
+                right_x, top_y, self._bus_text(ref.label), members
+            )
             route = self._route_to_hub(drawing, hub_rows.get(ref.label), pending)
             self._write_bus_drawing(drawing, hierarchical=True)
             self._write_bus_segments(route)
@@ -2832,12 +2833,11 @@ class SchematicWriter:
                 )
                 for x, y, label, members in stub_pins
             ]
-            drawings = boundary_stubs(pins, [*join_rects, *extra])
-            for i, drawing in enumerate(drawings):
+            keyed = self._sheet_pin_stubs(pins, [*join_rects, *extra])
+            drawings = [drawing for _, drawing in keyed]
+            for i, (label, drawing) in enumerate(keyed):
                 others = [*pending, *drawings[:i], *drawings[i + 1 :]]
-                route = self._route_to_hub(
-                    drawing, hub_rows.get(drawing.bus_label.text), others
-                )
+                route = self._route_to_hub(drawing, hub_rows.get(label), others)
                 self._write_bus_drawing(drawing, hierarchical=False)
                 self._write_bus_segments(route)
                 logger.info(
@@ -2845,6 +2845,49 @@ class SchematicWriter:
                     f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
                     f"{len(drawing.entries)} entries"
                 )
+
+    def _sheet_pin_stubs(
+        self,
+        pins: Sequence[Tuple[float, float, str, Sequence[str]]],
+        extra_obstacles: Sequence[Rect] = (),
+    ) -> List[Tuple[str, BusDrawing]]:
+        """Build the stubs leaving one sheet symbol's bus pins (not written).
+
+        Each stub is drawn with the bus's drawn text (:meth:`_bus_text`) and
+        kept clear of every box on the sheet so far (components with their
+        label margins, other sheet symbols, wires, buses and labels, see
+        :meth:`_bus_obstacles`) except the sheet symbol it starts on, and of
+        ``extra_obstacles``.
+
+        Args:
+            pins: ``(x, y, bus label, members)`` per bus sheet pin, all on
+                the right edge of one sheet symbol.
+            extra_obstacles: Further boxes (e.g. sibling-join labels and
+                drawings not on the sheet yet).
+
+        Returns:
+            ``(bus label, drawing)`` per pin, in the order of ``pins``.
+        """
+        if not pins:
+            return []
+        eps = 0.01
+        anchors = [(x, y) for x, y, _, _ in pins]
+        obstacles = [
+            rect
+            for rect in self._bus_obstacles()[0]
+            # The sheet symbol the stubs start on holds their anchors.
+            if not any(
+                rect.x1 - eps <= x <= rect.x2 + eps
+                and rect.y1 - eps <= y <= rect.y2 + eps
+                for x, y in anchors
+            )
+        ]
+        obstacles.extend(extra_obstacles)
+        drawings = boundary_stubs(
+            [(x, y, self._bus_text(label), members) for x, y, label, members in pins],
+            obstacles,
+        )
+        return [(pin[2], drawing) for pin, drawing in zip(pins, drawings)]
 
     def _write_bus_segments(self, segments: Optional[Sequence[Seg]]) -> None:
         """Write two-point ``(bus ...)`` segments to the sheet's ``_data``."""
@@ -2975,7 +3018,9 @@ class SchematicWriter:
         removed = self._take_pin_labels(keys)
         # Lead away from the row first; beside a close neighbour, along it.
         for along in (False, True):
-            drawing = bus_drawing.row_wiring(row, label, offset, along=along)
+            drawing = bus_drawing.row_wiring(
+                row, self._bus_text(label), offset, along=along
+            )
             if self._row_fits(drawing, label, refs, pending):
                 return drawing
         self._restore_pin_labels(removed)
@@ -3117,7 +3162,8 @@ class SchematicWriter:
             logger.debug(f"Bus {label} row at {sorted(refs)} overlaps a sheet element")
             return False
         router = self._bus_router(own=_drawing_segments(pending))
-        bus_net = _bus_net(label)
+        # Same pseudo-net as _drawing_segments: keyed by the drawn text.
+        bus_net = _bus_net(drawing.bus_label.text)
         for seg in drawing.bus_segments:
             if not bus_drawing.segment_clear(router, seg, bus_net):
                 logger.debug(f"Bus {label} row at {sorted(refs)}: bus {seg} blocked")
@@ -3435,7 +3481,7 @@ class SchematicWriter:
                 # stubs and routes them, so they are drawn in _add_bus_drawings.
                 self._deferred_parent_stubs.append((stub_pins, join_label_rects))
                 stub_pins = []
-            for drawing in boundary_stubs(stub_pins, join_label_rects):
+            for _, drawing in self._sheet_pin_stubs(stub_pins, join_label_rects):
                 self._write_bus_drawing(drawing, hierarchical=False)
                 logger.info(
                     f"Drew bus stub {drawing.bus_label.text} at sheet pin "

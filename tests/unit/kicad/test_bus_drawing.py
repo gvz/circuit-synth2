@@ -453,3 +453,52 @@ def test_row_offset_fits_longest_label():
     text = _label_text_rect(bus_drawing.LabelSpec("LONG_MEMBER_NAME", 0, 0, 0.0))
     assert off - 2.54 >= text.width
     assert abs(off / 2.54 - round(off / 2.54)) < 1e-6
+
+
+def test_boundary_stubs_warn_and_keep_default_lead_when_blocked(caplog):
+    edge, y = 58.42, 22.86
+    # A box straight across the lead: no lead length clears it.
+    wall = _rect(edge + 2.54, y - 5.08, edge + 400.0, y + 5.08)
+    with caplog.at_level("WARNING"):
+        (d,) = bus_drawing.boundary_stubs([(edge, y, "D[0..3]", D4)], [wall])
+    lead = d.bus_segments[0]
+    assert abs(lead[2] - lead[0]) == pytest.approx(bus_drawing._default_lead("D[0..3]"))
+    assert any("D[0..3]" in r.getMessage() for r in caplog.records)
+
+
+def _side_pins(side, names):
+    """Member pins ``(net, x, y, outward)`` on ``side`` of a 12.7 mm box at 50.8.
+
+    Pins run down (left/right side) or right (top/bottom side) in the order
+    of ``names``.
+    """
+    pins = []
+    for k, name in enumerate(names):
+        along = 53.34 + k * 2.54
+        if side == (1, 0):
+            pins.append((name, 63.5, along, side))
+        elif side == (-1, 0):
+            pins.append((name, 50.8, along, side))
+        elif side == (0, 1):
+            pins.append((name, along, 63.5, side))
+        else:
+            pins.append((name, along, 50.8, side))
+    return pins
+
+
+@pytest.mark.parametrize("side", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+@pytest.mark.parametrize("names", [D4, D4[::-1]])
+def test_group_stub_entries_follow_pin_order(side, names):
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    pins = _side_pins(side, names)
+    members, align = bus_drawing.run_order(pins, side)
+    assert sorted(members) == sorted(names)
+    d = bus_drawing.stub_beside(
+        keepout, side, "D[0..3]", members, [keepout], align=align
+    )
+    assert d is not None
+    axis = 2 if side[0] else 1
+    pin_at = {p[0]: p[axis] for p in pins}
+    for lab in d.member_labels:
+        # Each entry's member label sits level with its own pin.
+        assert (lab.y if side[0] else lab.x) == pytest.approx(pin_at[lab.text])

@@ -1,6 +1,9 @@
 """Tests for bus label helpers used by the schematic writer."""
 
 from types import SimpleNamespace as NS
+from typing import List
+
+from loguru import logger
 
 from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen.bus_labels import (
@@ -9,8 +12,41 @@ from circuit_synth.kicad.sch_gen.bus_labels import (
     bus_label_texts,
     buses_shared_with_parent,
     collapse_bus_pins,
+    merge_bus_aliases,
 )
 from circuit_synth.kicad.sch_gen.sheet_pins import shared_net_names
+
+
+def _warnings(run) -> List[str]:
+    """Loguru WARNING messages logged while calling ``run()``."""
+    seen: List[str] = []
+    sink = logger.add(lambda m: seen.append(m.record["message"]), level="WARNING")
+    try:
+        run()
+    finally:
+        logger.remove(sink)
+    return seen
+
+
+def test_merge_bus_aliases_into_null_schematic():
+    pro = {"schematic": None, "sheets": []}
+    merge_bus_aliases(pro, {"MDI": ["A_P", "A_N"]})
+    assert pro["schematic"] == {"bus_aliases": {"MDI": ["A_P", "A_N"]}}
+
+
+def test_merge_bus_aliases_keeps_user_aliases_and_warns_on_overwrite():
+    pro = {"schematic": {"bus_aliases": {"MINE": ["X"], "MDI": ["OLD"]}, "k": 1}}
+    warned = _warnings(lambda: merge_bus_aliases(pro, {"MDI": ["A_P", "A_N"]}))
+    assert pro["schematic"] == {
+        "bus_aliases": {"MINE": ["X"], "MDI": ["A_P", "A_N"]},
+        "k": 1,
+    }
+    assert any("MDI" in m for m in warned)
+
+
+def test_merge_bus_aliases_same_members_is_silent():
+    pro = {"schematic": {"bus_aliases": {"MDI": ["A_P", "A_N"]}}}
+    assert not _warnings(lambda: merge_bus_aliases(pro, {"MDI": ["A_P", "A_N"]}))
 
 
 def _group_nets(name, members):

@@ -11,13 +11,14 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, Tuple
+from typing import Callable, Dict, FrozenSet, List, Tuple
 
 import pytest
 
 from circuit_synth import Bus, Component, DifferentialBus, Net, circuit
 from circuit_synth.kicad.sch_gen import bus_drawing
 from circuit_synth.quality_assurance.schematic_eval.metrics import evaluate_schematic
+from circuit_synth.quality_assurance.schematic_eval.parser import parse_schematic
 
 pytestmark = pytest.mark.skipif(
     shutil.which("kicad-cli") is None, reason="kicad-cli not available"
@@ -347,6 +348,77 @@ def test_pass_through_member_stays_on_the_bus(tmp_path: Path, monkeypatch) -> No
     base_erc, base_nets = _kicad_check(base, "top")
     assert erc == 0, erc
     assert nets == base_nets
+
+
+#: Direction a label's text runs from its anchor, by rotation.
+_TEXT_DIRS = {0.0: (1, 0), 90.0: (0, -1), 180.0: (-1, 0), 270.0: (0, 1)}
+
+
+def _bus_leads(sch_path: Path) -> List[Tuple[str, float, float]]:
+    """``(label text, lead length, text length)`` of every bus label's lead.
+
+    A lead is the bus segment a bus label sits on: a local label at one end
+    with its text running over the segment, or a hierarchical label at one
+    end pointing away from it. The text length is the writer's label
+    estimate (``bus_drawing.label_text_rect``) of the drawn text.
+    """
+    parsed = parse_schematic(sch_path)
+    segs = [(b.seg.x1, b.seg.y1, b.seg.x2, b.seg.y2) for b in parsed.buses]
+    leads = []
+    for lab in parsed.labels:
+        if lab.kind not in ("local", "hierarchical"):
+            continue
+        if "{" not in lab.text and "[" not in lab.text:
+            continue
+        dx, dy = _TEXT_DIRS[float(lab.rotation) % 360]
+        if lab.kind == "hierarchical":
+            dx, dy = -dx, -dy
+        lx, ly = lab.pos
+        text = bus_drawing.label_text_rect(
+            bus_drawing.LabelSpec(lab.text, 0.0, 0.0, 0.0)
+        ).width
+        for x1, y1, x2, y2 in segs:
+            for (sx, sy), (ex, ey) in (((x1, y1), (x2, y2)), ((x2, y2), (x1, y1))):
+                if abs(sx - lx) > 1e-3 or abs(sy - ly) > 1e-3:
+                    continue
+                if (ex - sx) * dx + (ey - sy) * dy > 0:
+                    leads.append((lab.text, abs(ex - sx) + abs(ey - sy), text))
+    return leads
+
+
+def _bus_geometry_problems(project_dir: Path, slack: float = 3 * 2.54) -> List[str]:
+    """Bus drawing defects on every sheet of ``project_dir`` (empty: clean).
+
+    Reports any bus segment entering the inside of a sheet box or of a
+    symbol's body-and-pins box, and any lead longer than its drawn label
+    text plus ``slack`` mm.
+    """
+    problems = []
+    eps = 0.01
+    for sch_path in sorted(project_dir.glob("*.kicad_sch")):
+        parsed = parse_schematic(sch_path)
+        boxes = [(f"sheet {sh.name}", sh.bbox) for sh in parsed.sheets]
+        boxes += [(sy.ref, sy.full_bbox) for sy in parsed.symbols if not sy.is_power]
+        for bus in parsed.buses:
+            s = bus.seg
+            for name, r in boxes:
+                if (
+                    max(s.x1, s.x2) > r.x1 + eps
+                    and min(s.x1, s.x2) < r.x2 - eps
+                    and max(s.y1, s.y2) > r.y1 + eps
+                    and min(s.y1, s.y2) < r.y2 - eps
+                ):
+                    problems.append(
+                        f"{sch_path.name}: bus ({s.x1}, {s.y1})-({s.x2}, {s.y2}) "
+                        f"enters {name}"
+                    )
+        for text, lead, text_len in _bus_leads(sch_path):
+            if lead > text_len + slack:
+                problems.append(
+                    f"{sch_path.name}: {text} lead {lead:.2f} mm for "
+                    f"{text_len:.2f} mm of text"
+                )
+    return problems
 
 
 def _bus_segments(sch: str) -> list:
@@ -763,6 +835,8 @@ def test_wide_group_bus_uses_alias(tmp_path: Path, monkeypatch) -> None:
     assert full not in top_sch and full not in child_sch
     assert _count(top_sch, "bus_entry") == 8
     assert _count(child_sch, "bus_entry") == 8
+    problems = _bus_geometry_problems(drawn)
+    assert not problems, problems
 
     erc, nets = _kicad_check(drawn, "top")
     _, base_nets = _kicad_check(base, "top")
@@ -770,3 +844,85 @@ def test_wide_group_bus_uses_alias(tmp_path: Path, monkeypatch) -> None:
     assert nets == base_nets
     assert {f"/{m}" for m in members} <= set(nets)
     assert all(len(nets[f"/{m}"]) == 2 for m in members)
+
+
+CONN8 = dict(
+    symbol="Connector_Generic:Conn_01x08",
+    footprint="Connector_PinHeader_2.54mm:PinHeader_1x08_P2.54mm_Vertical",
+)
+
+
+def _mixed() -> Callable:
+    """MCU hub, a bus into a child, a same-sheet group bus and an aliased bus.
+
+    U (ATmega328P-P) holds D0..D7 (continuing into child ``mem``) and
+    A0..A3 (shared with J on the same sheet); eight 10k resistors hold the
+    legs of DifferentialBus("ETH0_MDI", 4), which continues into ``phy``.
+    """
+
+    @circuit(name="mem")
+    def mem(data):
+        j = Component(ref="J", **CONN8)
+        for i, n in enumerate(data):
+            j[i + 1] += n
+
+    @circuit(name="phy")
+    def phy(mdi):
+        gnd = Net("GND_PHY")
+        for pair in mdi:
+            for leg in pair:
+                r = Component(ref="R", value="49R9", **R)
+                r[1] += leg
+                r[2] += gnd
+
+    @circuit(name="top")
+    def top():
+        vcc = Net("VCC")
+        gnd = Net("GND")
+        data = Bus("D", 8)
+        addr = Bus("A", 4)
+        u1 = Component(
+            ref="U",
+            symbol="MCU_Microchip_ATmega:ATmega328P-P",
+            footprint="Package_DIP:DIP-28_W7.62mm",
+        )
+        u1["VCC"] += vcc
+        u1["AVCC"] += vcc
+        u1["GND"] += gnd
+        for i, n in enumerate(data):
+            u1[f"PD{i}"] += n
+        for i, n in enumerate(addr):
+            u1[f"PC{i}"] += n
+        j2 = Component(ref="J", **CONN4)
+        for i, n in enumerate(addr):
+            j2[i + 1] += n
+        mdi = DifferentialBus("ETH0_MDI", 4)
+        for pair in mdi:
+            for leg in pair:
+                r = Component(ref="R", value="10k", **R)
+                r[1] += leg
+                r[2] += gnd
+        phy(mdi)
+        mem(data)
+
+    return top
+
+
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_mixed_design_bus_geometry(
+    tmp_path: Path, monkeypatch, draw_wires: bool
+) -> None:
+    """Every kind of bus on one design: no bus line through a box, short leads."""
+    base, drawn = _both(tmp_path, monkeypatch, _mixed, "mix", draw_wires=draw_wires)
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    assert '(pin "{ETH0_MDI}"' in top_sch
+    assert _count(top_sch, "bus") > 0
+    problems = _bus_geometry_problems(drawn)
+    assert not problems, problems
+
+    # The MCU's unused pins give the same ERC findings with and without buses.
+    erc, nets = _kicad_check(drawn, "top")
+    base_erc, base_nets = _kicad_check(base, "top")
+    assert erc == base_erc
+    assert nets == base_nets
