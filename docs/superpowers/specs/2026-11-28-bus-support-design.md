@@ -193,8 +193,11 @@ called from `schematic_writer.generate_s_expr` after sheets are placed
 ## Calls made by the author (check these)
 
 - **Entries only where they lead somewhere.** On a sheet, a bus entry and
-  member label are drawn only for members that have a pin on that sheet (or
-  continue into a further child sheet). A sheet that only passes a bus
+  member label are drawn only for members that have a pin on that sheet.
+  (Revised during Task 5: an entry for a member that only passes through to
+  a further child sheet leaves its member label without a pin, which KiCad
+  10.0.4 ERC reports as `label_dangling`; the member still connects through
+  the bus label, so ERC 0 wins.) A sheet that only passes a bus
   between two children (the "siblings" case in
   `tests/e2e/test_bus_generation.py`) gets a bus stub with the `D[0..n]`
   label at each sheet pin and no entries, so no member label dangles.
