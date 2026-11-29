@@ -48,10 +48,15 @@ def test_sheet_pin_stub_avoids_sheet_obstacles_but_not_its_own_sheet() -> None:
     own_sheet = Rect(76.2, 40.64, x, 76.2)
     # A component box the default stub's run (down from the lead end) hits.
     part = Rect(x + default - 1.27, y + 2.54, x + default + 5.08, y + 12.7)
+    # The same box above, so the stub cannot just turn up instead.
+    above = Rect(part.x1, y - 12.7, part.x2, y - 2.54)
 
     writer = SchematicWriter.__new__(SchematicWriter)
     writer._bus_label_texts_cache = {}
-    writer._bus_obstacles = lambda exclude_refs=frozenset(): ([own_sheet, part], {})
+    writer._bus_obstacles = lambda exclude_refs=frozenset(): (
+        [own_sheet, part, above],
+        {},
+    )
     members = ["D0", "D1", "D2", "D3"]
     ((label, drawing),) = writer._sheet_pin_stubs([(x, y, "D[0..3]", members)])
 

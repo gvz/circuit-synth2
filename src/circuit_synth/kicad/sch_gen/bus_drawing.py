@@ -16,7 +16,7 @@ import dataclasses
 import logging
 import re
 from dataclasses import dataclass
-from typing import AbstractSet, Dict, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect, snap
@@ -133,18 +133,22 @@ def stub(
     bus_label: str,
     members: Sequence[str],
     lead: Optional[float] = None,
+    turn: int = 1,
 ) -> BusDrawing:
     """Build a bus stub leaving ``anchor`` along ``outward``.
 
     The bus runs ``lead`` mm along ``outward`` (label at its far end, text
-    pointing back over the lead), then turns 90 degrees (toward ``(-oy, ox)``)
-    for ``len(members) * 2.54`` mm, ending at the last entry. Entry *k* starts on that run at
-    2.54 mm pitch and steps 2.54 x 2.54 mm in ``outward + turn``; a 2.54 mm
-    member wire continues along ``outward`` and carries the member label.
-    With no members only the lead segment and the bus label are produced.
+    pointing back over the lead), then turns 90 degrees (toward
+    ``turn * (-oy, ox)``) for ``len(members) * 2.54`` mm, ending at the last
+    entry. Entry *k* starts on that run at 2.54 mm pitch and steps
+    2.54 x 2.54 mm in ``outward + turn``; a 2.54 mm member wire continues
+    along ``outward`` and carries the member label. With no members only
+    the lead segment and the bus label are produced.
+
+    ``turn=-1`` mirrors the run to the other side of the lead.
     """
     ox, oy = outward
-    px, py = -oy, ox
+    px, py = -oy * turn, ox * turn
     ax, ay = snap(anchor[0]), snap(anchor[1])
     if lead is None:
         lead = _default_lead(bus_label)
@@ -303,6 +307,8 @@ def boundary_stubs(
     obstacles: Sequence[Rect],
     max_lead: float = 254.0,
     outward: Tuple[int, int] = (1, 0),
+    first_lead: Optional[float] = None,
+    with_bus_label: bool = True,
 ) -> List[BusDrawing]:
     """Stubs leaving bus sheet pins on one sheet edge, toward ``outward``.
 
@@ -312,7 +318,8 @@ def boundary_stubs(
     turn; each lead starts at the default length and grows by 2.54 mm until
     the stub's boxes (:func:`drawing_rects`) clear ``obstacles`` (e.g. the
     labels of neighbour pins, components, other sheets) and every stub
-    built before it.
+    built before it. At each lead the stub's own turn is tried first, then
+    the mirrored one (``turn=-1``): the shortest clear lead wins.
 
     Args:
         pins: ``(x, y, bus_label, members)`` per bus sheet pin; ``bus_label``
@@ -323,6 +330,10 @@ def boundary_stubs(
             and a warning is logged.
         outward: Direction the stubs leave the sheet edge, ``(1, 0)`` for
             the right edge, ``(-1, 0)`` for the left.
+        first_lead: Lead to start growing from (default: just past the
+            bus label text, see :func:`stub`).
+        with_bus_label: False when the stubs' bus labels are not drawn
+            (their text then takes no room).
 
     Returns:
         One drawing per pin, in the order of ``pins``.
@@ -335,11 +346,22 @@ def boundary_stubs(
     result: dict = {}
     for i in order:
         x, y, label, members = pins[i]
-        lead = _default_lead(label)
+        first = _default_lead(label) if first_lead is None else snap(first_lead)
+        lead = first
         while True:
-            drawing = stub((x, y), outward, label, members, lead)
-            rects = drawing_rects(drawing)
-            if not any(r.intersects(o) for r in rects for o in placed):
+            found = None
+            for turn in (1, -1) if members else (1,):
+                drawing = stub((x, y), outward, label, members, lead, turn)
+                rects = drawing_rects(drawing, with_bus_label)
+                if not any(r.intersects(o) for r in rects for o in placed):
+                    found = drawing
+                    break
+            if found is not None:
+                if turn == -1:
+                    logger.debug(
+                        f"Bus stub {label} at sheet pin ({x}, {y}) turns the "
+                        f"other way at a {lead} mm lead"
+                    )
                 break
             if lead >= max_lead:
                 logger.warning(
@@ -347,8 +369,8 @@ def boundary_stubs(
                     f"({x}, {y}) within a {max_lead} mm lead; keeping the "
                     f"default lead, it touches another element"
                 )
-                drawing = stub((x, y), outward, label, members)
-                rects = drawing_rects(drawing)
+                drawing = stub((x, y), outward, label, members, first)
+                rects = drawing_rects(drawing, with_bus_label)
                 break
             lead += _PITCH
         placed.extend(rects)
@@ -703,3 +725,209 @@ def route_bus(
         ):
             return legs
     return None
+
+
+# --- Joining the bus pieces of one sheet ------------------------------------
+
+#: ``(x, y, outward)`` of one end point a joined bus must reach.
+JoinAnchor = Tuple[float, float, Tuple[int, int]]
+#: Finds a bus path from a start point to a target point, or None.
+RouteFn = Callable[[Tuple[float, float], Tuple[float, float]], Optional[List[Seg]]]
+
+
+def _pt(x: float, y: float) -> Tuple[float, float]:
+    """A point snapped to the 1.27 mm grid."""
+    return snap(x), snap(y)
+
+
+def _on_seg(p: Tuple[float, float], seg: Seg) -> bool:
+    """True if ``p`` lies on the axis-aligned ``seg`` (ends included)."""
+    x1, y1, x2, y2 = seg
+    return (
+        min(x1, x2) - 1e-6 <= p[0] <= max(x1, x2) + 1e-6
+        and min(y1, y2) - 1e-6 <= p[1] <= max(y1, y2) + 1e-6
+    )
+
+
+def _inside(p: Tuple[float, float], seg: Seg) -> bool:
+    """True if ``p`` lies on ``seg`` but is neither of its end points."""
+    return _on_seg(p, seg) and p != _pt(*seg[:2]) and p != _pt(*seg[2:])
+
+
+def _closest_on(p: Tuple[float, float], seg: Seg) -> Tuple[float, float]:
+    """The grid point of the axis-aligned ``seg`` closest to ``p``."""
+    x1, y1, x2, y2 = seg
+    x = min(max(p[0], min(x1, x2)), max(x1, x2))
+    y = min(max(p[1], min(y1, y2)), max(y1, y2))
+    return _pt(x, y)
+
+
+def t_points(
+    segments: Sequence[Seg], candidates: Sequence[Tuple[float, float]]
+) -> List[Tuple[float, float]]:
+    """The ``candidates`` where three or more bus line ends meet.
+
+    A point strictly inside a segment counts as two ends of it. These are
+    the T-joins a reader needs a junction dot at. Order and duplicates of
+    ``candidates`` are dropped in favour of first occurrence.
+    """
+    out: List[Tuple[float, float]] = []
+    for p in candidates:
+        if p in out:
+            continue
+        degree = 0
+        for seg in segments:
+            if _inside(p, seg):
+                degree += 2
+            elif p in (_pt(*seg[:2]), _pt(*seg[2:])):
+                degree += 1
+        if degree >= 3:
+            out.append(p)
+    return out
+
+
+def join_bus(
+    anchors: Sequence[JoinAnchor], route: RouteFn
+) -> Tuple[List[Seg], List[int], List[Tuple[float, float]]]:
+    """Join bus end points (sheet pins, a row's lead end) into one bus net.
+
+    Anchor 0 seeds the net with a 2.54 mm lead along its outward direction.
+    Each further anchor, in input order, gets a 2.54 mm lead along its own
+    outward direction; from the lead's end, ``route`` is tried to every end
+    point of the net's segments and, per segment, to the grid point on it
+    closest to that start, nearest first (Manhattan distance), except the
+    anchor points themselves. The first
+    path found joins the anchor (its lead and the path are added to the
+    net); a target strictly inside a segment is a T-join. An anchor no
+    target can be routed to is left out.
+
+    The seed lead's free end is cut back to the farthest join on it when
+    nothing reaches that end, so no bus end dangles.
+
+    Args:
+        anchors: ``(x, y, outward)`` per end point; ``outward`` is the unit
+            direction the bus leaves it.
+        route: ``route(start, target)`` returns the path's segments or None.
+            Every non-None path is used, so a stateful router may record it.
+
+    Returns:
+        ``(segments, failed, junctions)``: the net's segments, the indices
+        of the anchors not joined, and the T-join points (three or more
+        line ends meet there).
+    """
+    if not anchors:
+        return [], [], []
+
+    def lead_of(anchor: JoinAnchor) -> Seg:
+        x, y, (ox, oy) = anchor
+        a = _pt(x, y)
+        return (*a, *_pt(a[0] + ox * _PITCH, a[1] + oy * _PITCH))
+
+    seed = lead_of(anchors[0])
+    segments: List[Seg] = [seed]
+    # An anchor itself is no target: reaching it would run along its sheet
+    # edge or back over its lead.
+    ends = {_pt(x, y) for x, y, _ in anchors}
+    joins: List[Tuple[float, float]] = []
+    failed: List[int] = []
+    for i, anchor in enumerate(anchors[1:], start=1):
+        lead = lead_of(anchor)
+        start = lead[2:]
+        targets: List[Tuple[float, float]] = []
+        for seg in segments:
+            for p in (_pt(*seg[:2]), _pt(*seg[2:]), _closest_on(start, seg)):
+                if p not in targets and p not in ends:
+                    targets.append(p)
+        targets.sort(key=lambda t: abs(t[0] - start[0]) + abs(t[1] - start[1]))
+        for target in targets:
+            path = [] if target == start else route(start, target)
+            if path is not None:
+                segments.append(lead)
+                segments.extend(path)
+                joins.append(target)
+                break
+        else:
+            failed.append(i)
+
+    # Cut the seed back to the farthest join when nothing reaches its end.
+    free = seed[2:]
+    if not any(free in (s[:2], s[2:]) or _on_seg(free, s) for s in segments[1:]):
+        on_seed = [p for p in joins if _on_seg(p, seed)]
+        if on_seed:
+            far = max(on_seed, key=lambda p: abs(p[0] - seed[0]) + abs(p[1] - seed[1]))
+            segments[0] = (*seed[:2], *far)
+    segments = merge_collinear(segments)
+    return segments, failed, t_points(segments, joins)
+
+
+def merge_collinear(segments: Sequence[Seg]) -> List[Seg]:
+    """Merge segments that continue each other in a straight line.
+
+    Two segments merge where they share an end point, run along one line
+    and no other segment touches that point; a straight join from pin to
+    pin so becomes one bus line. Order follows the first segment of each
+    merged run.
+    """
+    segs = [(*_pt(*s[:2]), *_pt(*s[2:])) for s in segments]
+    merged = True
+    while merged:
+        merged = False
+        for i, a in enumerate(segs):
+            for j in range(i + 1, len(segs)):
+                b = segs[j]
+                shared = {a[:2], a[2:]} & {b[:2], b[2:]}
+                if len(shared) != 1:
+                    continue
+                (p,) = shared
+                horizontal = a[1] == a[3] == b[1] == b[3]
+                vertical = a[0] == a[2] == b[0] == b[2]
+                if not (horizontal or vertical):
+                    continue
+                if any(_on_seg(p, s) for k, s in enumerate(segs) if k not in (i, j)):
+                    continue
+                far_a = a[:2] if a[2:] == p else a[2:]
+                far_b = b[:2] if b[2:] == p else b[2:]
+                segs[i] = (*far_a, *far_b)
+                del segs[j]
+                merged = True
+                break
+            if merged:
+                break
+    return segs
+
+
+def straight_route(
+    obstacles: Sequence[Rect], clearance: float = _SEG_CLEARANCE
+) -> RouteFn:
+    """A route function for :func:`join_bus` that only draws straight lines.
+
+    The path is the single horizontal or vertical segment from start to
+    target; it is refused when its box (``clearance`` mm either side)
+    enters any of ``obstacles``. Needs no symbol pin data (no
+    :class:`Router`), for sheets drawn without local wiring.
+    """
+
+    def route(
+        start: Tuple[float, float], target: Tuple[float, float]
+    ) -> Optional[List[Seg]]:
+        (sx, sy), (tx, ty) = start, target
+        if sx != tx and sy != ty:
+            return None
+        c = clearance
+        box = Rect(min(sx, tx) - c, min(sy, ty) - c, max(sx, tx) + c, max(sy, ty) + c)
+        if any(box.intersects(o) for o in obstacles):
+            return None
+        return [(sx, sy, tx, ty)]
+
+    return route
+
+
+def segment_rects(
+    segments: Sequence[Seg], clearance: float = _SEG_CLEARANCE
+) -> List[Rect]:
+    """Keep-out boxes of bus lines: each segment widened by ``clearance`` mm."""
+    c = clearance
+    return [
+        Rect(min(x1, x2) - c, min(y1, y2) - c, max(x1, x2) + c, max(y1, y2) + c)
+        for x1, y1, x2, y2 in segments
+    ]

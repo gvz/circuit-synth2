@@ -176,7 +176,11 @@ def test_boundary_stubs_clear_neighbour_labels():
     neighbour = _label_text_rect(
         bus_drawing.LabelSpec("A_VERY_LONG_NET", edge, y + 2.54, 0)
     )
-    (d,) = bus_drawing.boundary_stubs([(edge, y, "D[0..3]", D4)], [neighbour])
+    # A neighbour above too, so turning the other way does not help.
+    above = _label_text_rect(
+        bus_drawing.LabelSpec("A_VERY_LONG_NET", edge, y - 2.54, 0)
+    )
+    (d,) = bus_drawing.boundary_stubs([(edge, y, "D[0..3]", D4)], [neighbour, above])
     assert d.bus_segments[1][0] > neighbour.x2
     rects = bus_drawing.drawing_rects(d)
     assert not any(r.intersects(neighbour) for r in rects)
@@ -188,7 +192,9 @@ def test_boundary_stubs_nest_without_touching():
         (edge, 22.86, "A[0..3]", ["A0", "A1", "A2", "A3"]),
         (edge, 25.4, "B[0..1]", ["B0", "B1"]),
     ]
-    upper, lower = bus_drawing.boundary_stubs(pins, [])
+    # A neighbour label above the upper pin: the upper stub cannot turn up.
+    above = _label_text_rect(bus_drawing.LabelSpec("A_VERY_LONG_NET", edge, 20.32, 0))
+    upper, lower = bus_drawing.boundary_stubs(pins, [above])
     assert upper.bus_segments[1][0] > lower.bus_segments[1][0]
     a = bus_drawing.drawing_rects(upper)
     b = bus_drawing.drawing_rects(lower)
@@ -521,3 +527,147 @@ def test_boundary_stubs_left_nest_without_touching():
     a = bus_drawing.drawing_rects(upper)
     b = bus_drawing.drawing_rects(lower)
     assert not any(r.intersects(o) for r in a for o in b)
+
+
+# --- Task 6: join sheet pins with bus lines --------------------------------
+
+
+def _l_route(blocked_starts=()):
+    """Fake router: an L path (horizontal first), None from ``blocked_starts``."""
+    calls = []
+
+    def route(start, target):
+        calls.append((start, target))
+        if start in blocked_starts:
+            return None
+        (sx, sy), (tx, ty) = start, target
+        legs = [(sx, sy, tx, sy), (tx, sy, tx, ty)]
+        return [s for s in legs if s[:2] != s[2:]]
+
+    route.calls = calls
+    return route
+
+
+def _connected(segments, a, b):
+    """True if points ``a`` and ``b`` are joined by ``segments`` (T-joins too)."""
+    net = []
+    points = [a]
+    changed = True
+    while changed:
+        changed = False
+        for s in segments:
+            if s in net:
+                continue
+            ends = (s[:2], s[2:])
+            if any(_on_seg(p, s) for p in points) or any(
+                _on_seg(e, t) for e in ends for t in net
+            ):
+                net.append(s)
+                points.extend(ends)
+                changed = True
+    return any(_on_seg(b, s) for s in net)
+
+
+def test_join_bus_two_anchors_one_net():
+    anchors = [(10.16, 20.32, (1, 0)), (30.48, 20.32, (-1, 0))]
+    segments, failed, junctions = bus_drawing.join_bus(anchors, _l_route())
+    assert failed == []
+    assert junctions == []
+    # Seed lead, path and anchor 1's lead run on one line: one bus line.
+    assert len(segments) == 1
+    assert {segments[0][:2], segments[0][2:]} == {(10.16, 20.32), (30.48, 20.32)}
+    assert _connected(segments, (10.16, 20.32), (30.48, 20.32))
+    assert all(x1 == x2 or y1 == y2 for x1, y1, x2, y2 in segments)
+
+
+def test_join_bus_t_join_adds_junction():
+    anchors = [
+        (10.16, 20.32, (1, 0)),
+        (30.48, 20.32, (-1, 0)),
+        (20.32, 30.48, (0, -1)),  # below the first join, pointing up
+    ]
+    segments, failed, junctions = bus_drawing.join_bus(anchors, _l_route())
+    assert failed == []
+    assert junctions == [(20.32, 20.32)]
+    for a, b in ((0, 1), (0, 2), (1, 2)):
+        assert _connected(segments, anchors[a][:2], anchors[b][:2])
+    # Anchor 2's lead and its path merge into one line ending at the T.
+    assert (20.32, 30.48, 20.32, 20.32) in segments
+    assert len(segments) == 2
+
+
+def test_join_bus_reports_failed_anchor():
+    anchors = [
+        (10.16, 20.32, (1, 0)),
+        (30.48, 20.32, (-1, 0)),
+        (20.32, 30.48, (0, -1)),
+    ]
+    route = _l_route(blocked_starts={(20.32, 27.94)})
+    segments, failed, junctions = bus_drawing.join_bus(anchors, route)
+    assert failed == [2]
+    assert junctions == []
+    assert _connected(segments, anchors[0][:2], anchors[1][:2])
+    # The failed anchor's lead is not drawn.
+    assert not any(_on_seg((20.32, 30.48), s) for s in segments)
+    # Every target was tried, nearest first.
+    tried = [t for s, t in route.calls if s == (20.32, 27.94)]
+    dist = [abs(t[0] - 20.32) + abs(t[1] - 27.94) for t in tried]
+    assert len(tried) > 1 and dist == sorted(dist)
+
+
+def test_join_bus_trims_dangling_seed():
+    # Anchor 1 joins the middle of anchor 0's seed lead: the seed's free
+    # end beyond the join would dangle, so it is cut back to the join.
+    anchors = [(10.16, 20.32, (1, 0)), (11.43, 30.48, (0, -1))]
+    segments, failed, junctions = bus_drawing.join_bus(anchors, _l_route())
+    assert failed == []
+    assert junctions == []
+    assert (10.16, 20.32, 11.43, 20.32) in segments
+    assert not any(_on_seg((12.7, 20.32), s) for s in segments)
+    assert _connected(segments, anchors[0][:2], anchors[1][:2])
+
+
+def test_join_bus_single_anchor_is_its_seed():
+    segments, failed, junctions = bus_drawing.join_bus([(0.0, 0.0, (0, 1))], _l_route())
+    assert segments == [(0.0, 0.0, 0.0, 2.54)]
+    assert failed == [] and junctions == []
+
+
+def test_boundary_stubs_turn_away_from_box_below():
+    # A box below and right of the pin: turning down needs a lead past it,
+    # turning up clears it at the default lead.
+    edge, y = 58.42, 22.86
+    box = _rect(edge + 5.08, y + 1.27, edge + 200.0, y + 50.0)
+    (d,) = bus_drawing.boundary_stubs([(edge, y, "D[0..3]", D4)], [box])
+    lead = d.bus_segments[0]
+    assert abs(lead[2] - lead[0]) == pytest.approx(bus_drawing._default_lead("D[0..3]"))
+    run = d.bus_segments[1]
+    assert max(run[1], run[3]) <= y + 1e-6 and min(run[1], run[3]) < y
+    assert not any(r.intersects(box) for r in bus_drawing.drawing_rects(d))
+    _check_invariants(d, D4)
+
+
+def test_join_bus_never_targets_an_anchor_point():
+    # Anchor 1 sits right below anchor 0: the nearest point of the seed is
+    # anchor 0 itself, which is skipped (a path there runs along its edge).
+    anchors = [(10.16, 20.32, (1, 0)), (10.16, 30.48, (0, -1))]
+    route = _l_route()
+    segments, failed, _ = bus_drawing.join_bus(anchors, route)
+    assert failed == []
+    assert all(t != (10.16, 20.32) for _, t in route.calls)
+    assert _connected(segments, anchors[0][:2], anchors[1][:2])
+
+
+def test_merge_collinear_keeps_t_points():
+    segs = [(0.0, 0.0, 2.54, 0.0), (2.54, 0.0, 10.16, 0.0), (5.08, 0.0, 5.08, 5.08)]
+    assert bus_drawing.merge_collinear(segs) == [
+        (0.0, 0.0, 10.16, 0.0),
+        (5.08, 0.0, 5.08, 5.08),
+    ]
+    # A third segment at the shared point keeps the two apart.
+    segs = [(0.0, 0.0, 2.54, 0.0), (2.54, 0.0, 10.16, 0.0), (2.54, 0.0, 2.54, 5.08)]
+    assert len(bus_drawing.merge_collinear(segs)) == 3
+    # A corner is no merge.
+    assert (
+        len(bus_drawing.merge_collinear([(0, 0, 2.54, 0), (2.54, 0, 2.54, 2.54)])) == 2
+    )

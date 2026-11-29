@@ -91,3 +91,28 @@ def test_mixed_entry_directions_reported():
     )
     problems = bus_shape_problems(text)
     assert any("size" in p for p in problems)
+
+
+def test_sheet_pin_exactly_one_grid_step_counts_despite_float_error():
+    # 58.42 - 57.15 is 1.2700000000000031 in floating point.
+    text = _sch(
+        _sheet_pin("D", 57.15, 21.59),
+        _bus(58.42, 21.59, 63.5, 21.59),
+        _label("X", 63.5, 21.59),
+        _hlabel("D", 20, 20),
+        _bus(20, 20, 22.54, 20),
+        _label("X", 22.54, 20),
+    )
+    assert bus_shape_problems(text) == []
+
+
+def test_sheet_pin_beyond_tolerance_is_no_end():
+    text = _sch(
+        _sheet_pin("D", 57.15, 21.59),
+        _bus(58.47, 21.59, 63.5, 21.59),
+        _label("X", 63.5, 21.59),
+        _hlabel("D", 20, 20),
+        _bus(20, 20, 22.54, 20),
+        _label("X", 22.54, 20),
+    )
+    assert any("free end at (58.47" in p for p in bus_shape_problems(text))

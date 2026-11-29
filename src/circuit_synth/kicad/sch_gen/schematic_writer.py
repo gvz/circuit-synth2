@@ -120,7 +120,7 @@ from .bus_labels import buses_shared_with_parent, bus_label_texts, collapse_bus_
 from .sheet_pins import parent_instances, shared_net_names
 from .integrated_reference_manager import IntegratedReferenceManager
 from .local_wiring import plan as wiring_plan
-from .local_wiring.geometry import Rect, pin_outward, pin_position, symbol_rect
+from .local_wiring.geometry import Rect, pin_outward, pin_position, snap, symbol_rect
 from .local_wiring.layout import Placed
 from .local_wiring.router import Router, Segment, WiringResult
 
@@ -132,6 +132,21 @@ _MAX_SKIP_REACH: float = 25.4
 
 #: Bus sheet pin: ``(x, y, bus label, members)``.
 StubPin = Tuple[float, float, str, List[str]]
+
+
+@dataclasses.dataclass(frozen=True)
+class _ParentBusPin:
+    """One bus sheet pin on the parent sheet, waiting to be joined."""
+
+    x: float
+    y: float
+    label: str
+    #: Members with a pin on the parent sheet (bus order).
+    members: List[str]
+    #: Direction the bus leaves the pin's sheet edge.
+    outward: Tuple[int, int]
+    #: Sibling-join label boxes of the pin's sheet symbol.
+    join_rects: List[Rect]
 
 
 @dataclasses.dataclass
@@ -2427,7 +2442,9 @@ class SchematicWriter:
             }
         )
 
-    def _write_bus_drawing(self, drawing: BusDrawing, hierarchical: bool) -> None:
+    def _write_bus_drawing(
+        self, drawing: BusDrawing, hierarchical: bool, named: bool = True
+    ) -> None:
         """Write one bus stub to the sheet's ``_data``.
 
         Bus segments go to ``wires`` as two-point ``wire_type="bus"`` entries
@@ -2444,6 +2461,8 @@ class SchematicWriter:
             drawing: Stub geometry in sheet coordinates.
             hierarchical: True on a child sheet (the stub carries the sheet's
                 hierarchical label), False on the parent.
+            named: False writes no bus label at all (the bus is named
+                elsewhere on its net).
         """
         from ..schematic.label_utils import calculate_hierarchical_label_justify
 
@@ -2485,6 +2504,8 @@ class SchematicWriter:
             self._append_net_label(
                 nets_by_name.get(lab.text), lab.text, lab.x, lab.y, lab.rotation
             )
+        if not named:
+            return
         if hierarchical:
             # Point away from the bus: the opposite of the lead's direction.
             ax, ay = drawing.anchor
@@ -2739,10 +2760,12 @@ class SchematicWriter:
         hub_rows: Dict[str, BusDrawing],
         pending: Sequence[BusDrawing],
     ) -> None:
-        """Draw the sheet-pin stubs :meth:`_add_subcircuit_sheets` held back.
+        """Join the bus sheet pins :meth:`_add_subcircuit_sheets` held back.
 
-        Members wired at a pin row get no entry here; each stub is routed to
-        its bus hub's row where a clean path exists.
+        Per bus, the sheet pins (and, with ``draw_wires``, the hub row's lead
+        end) are joined into one bus net by :meth:`_join_parent_bus`. A bus
+        with a single sheet pin and no hub row gets a labelled stub, as
+        before. Members wired at a pin row get no entry here.
 
         Args:
             row_members: Bus label -> members wired at a pin row.
@@ -2750,29 +2773,302 @@ class SchematicWriter:
             pending: Row drawings not yet written to the sheet.
         """
         deferred, self._deferred_parent_stubs = self._deferred_parent_stubs, []
+        by_label: Dict[str, List[_ParentBusPin]] = {}
+        for stub_pins, join_rects, outward in deferred:
+            for x, y, label, members in stub_pins:
+                by_label.setdefault(label, []).append(
+                    _ParentBusPin(x, y, label, list(members), outward, join_rects)
+                )
+        hubs = {
+            label: hub_rows.get(label) if self.draw_wires else None
+            for label in by_label
+        }
+        alone = {
+            label
+            for label, pins in by_label.items()
+            if len(pins) == 1 and hubs[label] is None
+        }
+        # A bus with one sheet pin and nothing to join: today's stub, built per
+        # sheet edge so the stubs of one edge nest (boundary_stubs).
         extra = [r for d in pending for r in bus_drawing.drawing_rects(d)]
         for stub_pins, join_rects, outward in deferred:
-            pins = [
-                (
-                    x,
-                    y,
-                    label,
-                    [m for m in members if m not in row_members.get(label, ())],
-                )
-                for x, y, label, members in stub_pins
-            ]
-            keyed = self._sheet_pin_stubs(pins, [*join_rects, *extra], outward)
-            drawings = [drawing for _, drawing in keyed]
-            for i, (label, drawing) in enumerate(keyed):
-                others = [*pending, *drawings[:i], *drawings[i + 1 :]]
-                route = self._route_to_hub(drawing, hub_rows.get(label), others)
+            pins = [pin for pin in stub_pins if pin[2] in alone]
+            for _, drawing in self._sheet_pin_stubs(
+                pins, [*join_rects, *extra], outward
+            ):
                 self._write_bus_drawing(drawing, hierarchical=False)
-                self._write_bus_segments(route)
                 logger.info(
                     f"Drew bus stub {drawing.bus_label.text} at sheet pin "
                     f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
                     f"{len(drawing.entries)} entries"
                 )
+        for label, pins in by_label.items():
+            if label in alone:
+                continue
+            wired = row_members.get(label, set())
+            members: List[str] = []
+            for pin in pins:
+                members.extend(
+                    m for m in pin.members if m not in wired and m not in members
+                )
+            self._join_parent_bus(label, pins, members, hubs[label], pending)
+
+    def _write_sheet_pin_stubs(
+        self,
+        pins: Sequence[_ParentBusPin],
+        members: Sequence[str],
+        pending: Sequence[BusDrawing],
+    ) -> None:
+        """Write a labelled stub at each of ``pins``; the first carries ``members``.
+
+        The stubs join the rest of their bus through their bus label. Each
+        stub keeps clear of the ones written before it.
+        """
+        extra = [r for d in pending for r in bus_drawing.drawing_rects(d)]
+        for i, pin in enumerate(pins):
+            keyed = self._sheet_pin_stubs(
+                [(pin.x, pin.y, pin.label, list(members) if i == 0 else [])],
+                [*pin.join_rects, *extra],
+                pin.outward,
+            )
+            for _, drawing in keyed:
+                self._write_bus_drawing(drawing, hierarchical=False)
+                extra.extend(bus_drawing.drawing_rects(drawing))
+                logger.info(
+                    f"Drew bus stub {drawing.bus_label.text} at sheet pin "
+                    f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
+                    f"{len(drawing.entries)} entries"
+                )
+
+    def _join_parent_bus(
+        self,
+        label: str,
+        pins: Sequence[_ParentBusPin],
+        members: Sequence[str],
+        hub: Optional[BusDrawing],
+        pending: Sequence[BusDrawing],
+    ) -> None:
+        """Join one bus's sheet pins (and hub row) on this sheet with bus lines.
+
+        Anchors (:func:`bus_drawing.join_bus`): the hub row's lead end
+        first, else the leftmost sheet pin; then the other sheet pins, left
+        to right. ``members`` (pins on this sheet, not at a row) get entries
+        on a compact stub at the first anchor; the joins start at its lead
+        end. With ``draw_wires`` the joins are routed (:func:`route_bus`);
+        without it only straight lines that clear every box are drawn
+        (:func:`bus_drawing.straight_route`). The joined net gets one bus
+        label, at the middle of its longest line (the hub row carries its
+        own). The pins it cannot reach are joined among themselves the same
+        way, as further bus nets with their own label (the shared label
+        joins them); a sheet pin joined to nothing keeps a labelled stub.
+
+        Args:
+            label: The bus label.
+            pins: The bus's sheet pins on this sheet.
+            members: Members to give entries here, in bus order.
+            hub: The hub's row drawing (not yet written), or None.
+            pending: Row drawings not yet written to the sheet.
+        """
+        text = self._bus_text(label)
+        net = _bus_net(text)
+        pins = sorted(pins, key=lambda p: (p.x, p.y))
+        first: Tuple[float, float, Tuple[int, int]]
+        if hub is not None:
+            (ax, ay), (cx, cy) = hub.anchor, hub.bus_segments[0][2:]
+            first = (ax, ay, ((ax > cx) - (ax < cx), (ay > cy) - (ay < cy)))
+            rest = list(pins)
+        else:
+            first = (pins[0].x, pins[0].y, pins[0].outward)
+            rest = list(pins[1:])
+
+        others = [d for d in pending if d is not hub]
+        obstacles = self._bus_obstacles()[0]
+        obstacles.extend(r for d in others for r in bus_drawing.drawing_rects(d))
+        if hub is not None:
+            obstacles.extend(
+                bus_drawing.drawing_rects(dataclasses.replace(hub, bus_segments=()))
+            )
+        for pin in pins:
+            obstacles.extend(pin.join_rects)
+
+        breakout: Optional[BusDrawing] = None
+        if members:
+            breakout = self._breakout_stub(first, text, members, obstacles)
+            if breakout is None:
+                logger.info(
+                    f"No room for the {label} entries at "
+                    f"({first[0]}, {first[1]}); keeping labelled stubs"
+                )
+                self._write_sheet_pin_stubs(pins, members, pending)
+                return
+            first = (*breakout.bus_segments[0][2:], first[2])
+            obstacles.extend(
+                bus_drawing.drawing_rects(
+                    dataclasses.replace(breakout, bus_segments=()),
+                    with_bus_label=False,
+                )
+            )
+
+        # Group 0 starts at the first anchor (hub row or leftmost pin, with
+        # the entries). Pins it cannot reach form further groups, joined to
+        # each other where they can be and to the rest by the bus label.
+        group: List[
+            Tuple[Tuple[float, float, Tuple[int, int]], Optional[_ParentBusPin]]
+        ] = [
+            (first, None if hub is not None else pins[0]),
+            *(((p.x, p.y, p.outward), p) for p in rest),
+        ]
+        if self.draw_wires:
+            route = self._join_router(
+                net, [a for a, _ in group], hub, breakout, others, obstacles
+            )
+        else:
+            route = bus_drawing.straight_route(obstacles)
+        stubs: List[_ParentBusPin] = []
+        stub_members: Sequence[str] = ()
+        first_round = True
+        while len(group) > 1:
+            segments, failed, junctions = bus_drawing.join_bus(
+                [a for a, _ in group], route
+            )
+            if len(failed) == len(group) - 1:
+                # Nothing reaches the first anchor: it is left out.
+                head = group[0][1]
+                if head is not None:
+                    stubs.append(head)
+                if first_round and breakout is not None and hub is None:
+                    breakout, stub_members = None, members
+                group = group[1:]
+                first_round = False
+                continue
+            if first_round and breakout is not None:
+                junctions = bus_drawing.t_points(
+                    [*segments, *breakout.bus_segments],
+                    [*junctions, breakout.bus_segments[0][2:]],
+                )
+            self._write_bus_segments(segments)
+            self._write_junctions(junctions)
+            if not (first_round and hub is not None):
+                self._label_longest(text, segments)
+            if not self.draw_wires:
+                obstacles.extend(bus_drawing.segment_rects(segments))
+            logger.info(
+                f"Joined bus {label}: {len(group) - 1 - len(failed)} of "
+                f"{len(group) - 1} sheet pins"
+                + (" to the hub row" if first_round and hub is not None else "")
+                + f" by {len(segments)} bus lines, {len(junctions)} junctions"
+            )
+            group = [group[i] for i in failed]
+            first_round = False
+        if group and group[0][1] is not None:
+            stubs.append(group[0][1])
+        if breakout is not None:
+            self._write_bus_drawing_parts(breakout)
+            logger.info(
+                f"Drew {len(breakout.entries)} {label} entries at "
+                f"({breakout.anchor[0]}, {breakout.anchor[1]})"
+            )
+        for pin in stubs:
+            logger.info(
+                f"No clean bus line from the {label} sheet pin at "
+                f"({pin.x}, {pin.y}); it keeps a labelled stub"
+            )
+        self._write_sheet_pin_stubs(stubs, stub_members, pending)
+
+    def _label_longest(self, text: str, segments: Sequence[Seg]) -> None:
+        """Name a joined bus net: a local label mid-way along its longest line."""
+        x1, y1, x2, y2 = max(
+            segments, key=lambda s: abs(s[2] - s[0]) + abs(s[3] - s[1])
+        )
+        mx, my = snap((x1 + x2) / 2), snap((y1 + y2) / 2)
+        self._append_local_label(text, mx, my, 0.0 if y1 == y2 else 90.0)
+
+    def _breakout_stub(
+        self,
+        anchor: Tuple[float, float, Tuple[int, int]],
+        text: str,
+        members: Sequence[str],
+        obstacles: Sequence[Rect],
+    ) -> Optional[BusDrawing]:
+        """A compact stub with ``members``' entries at a join's first anchor.
+
+        It leaves the anchor with a 2.54 mm lead (grown, or turned the other
+        way, until it clears ``obstacles``; no bus label: the joined net is
+        labelled elsewhere).
+
+        Returns:
+            The drawing, or None when no lead up to 25.4 mm clears them.
+        """
+        x, y, outward = anchor
+        eps = 0.01
+        # The sheet symbol (or row box) the stub starts on holds its anchor.
+        boxes = [
+            r
+            for r in obstacles
+            if not (r.x1 - eps <= x <= r.x2 + eps and r.y1 - eps <= y <= r.y2 + eps)
+        ]
+        (drawing,) = bus_drawing.boundary_stubs(
+            [(x, y, text, list(members))],
+            boxes,
+            max_lead=25.4,
+            outward=outward,
+            first_lead=2.54,
+            with_bus_label=False,
+        )
+        rects = bus_drawing.drawing_rects(drawing, with_bus_label=False)
+        if any(r.intersects(o) for r in rects for o in boxes):
+            return None
+        return drawing
+
+    def _join_router(
+        self,
+        net: str,
+        anchors: Sequence[Tuple[float, float, Tuple[int, int]]],
+        hub: Optional[BusDrawing],
+        breakout: Optional[BusDrawing],
+        others: Sequence[BusDrawing],
+        obstacles: Sequence[Rect],
+    ) -> bus_drawing.RouteFn:
+        """A stateful :func:`route_bus` for :func:`bus_drawing.join_bus`.
+
+        The router holds everything on the sheet, ``others``, the hub row,
+        the breakout stub and every anchor's 2.54 mm lead (these as the
+        bus's own net, so a path touches them only at its ends);
+        ``obstacles`` are keepouts. Each path found is added to it.
+        """
+        own = [*_drawing_segments(others)]
+        for d in (hub, breakout):
+            if d is not None:
+                own.extend((seg, net) for seg in d.bus_segments)
+        for x, y, (ox, oy) in anchors:
+            own.append(((x, y, snap(x + ox * 2.54), snap(y + oy * 2.54)), net))
+        router = self._bus_router(own=own, keepouts=obstacles)
+
+        def route(
+            start: Tuple[float, float], target: Tuple[float, float]
+        ) -> Optional[List[Seg]]:
+            path = bus_drawing.route_bus(router, start, target, net)
+            if path is not None:
+                router.segments.extend(Segment(*seg, net) for seg in path)
+            return path
+
+        return route
+
+    def _write_bus_drawing_parts(self, drawing: BusDrawing) -> None:
+        """Write a drawing's bus lines, entries, member wires and labels only."""
+        self._write_bus_drawing(drawing, hierarchical=False, named=False)
+
+    def _write_junctions(self, points: Sequence[Tuple[float, float]]) -> None:
+        """Write junction dots at ``points`` to the sheet's ``_data``."""
+        junctions = self.schematic._data.setdefault("junctions", [])
+        for x, y in points:
+            junctions.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "position": {"x": x, "y": y},
+                    "diameter": 0,
+                }
+            )
 
     def _sheet_pin_stubs(
         self,
@@ -3534,24 +3830,11 @@ class SchematicWriter:
                         )
 
             for side, edge_pins in stub_pins.items():
-                if not edge_pins:
-                    continue
-                if self.draw_wires:
-                    # Stage 2 drops the members wired at a pin row from these
-                    # stubs and routes them, so they are drawn in
-                    # _add_bus_drawings.
+                if edge_pins:
+                    # Joined with the other sheets' pins of the same bus (and,
+                    # with draw_wires, the hub row) in _add_bus_drawings.
                     self._deferred_parent_stubs.append(
                         (edge_pins, join_label_rects, (side, 0))
-                    )
-                    continue
-                for _, drawing in self._sheet_pin_stubs(
-                    edge_pins, join_label_rects, (side, 0)
-                ):
-                    self._write_bus_drawing(drawing, hierarchical=False)
-                    logger.info(
-                        f"Drew bus stub {drawing.bus_label.text} at sheet pin "
-                        f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
-                        f"{len(drawing.entries)} entries"
                     )
 
             # Add sheet to schematic _data directly to bypass kicad-sch-api methods

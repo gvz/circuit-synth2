@@ -41,7 +41,7 @@ def _same(a: Point, b: Point) -> bool:
 
 def _pin_hit(pin: Point, p: Point) -> bool:
     """True when ``p`` is at the pin's y and within 1.27 mm of its x."""
-    return abs(pin[1] - p[1]) <= TOL and abs(pin[0] - p[0]) <= PIN_X_TOL
+    return abs(pin[1] - p[1]) <= TOL and abs(pin[0] - p[0]) <= PIN_X_TOL + TOL
 
 
 def _on_segment(p: Point, seg: Segment) -> bool:

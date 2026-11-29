@@ -209,13 +209,213 @@ def _siblings() -> Callable:
     return top
 
 
-def test_sibling_only_bus_gets_bare_stubs(tmp_path: Path, monkeypatch) -> None:
+def _sheet_pin_points(sch: str, name: str) -> List[Tuple[float, float]]:
+    """Points of every sheet pin ``name``: a right-edge pin's point moved onto
+    the edge (the writer puts it 1.27 mm inside; bus lines start on the edge)."""
+    points = []
+    for sheet in _sheet_symbols(sch):
+        for pin, x, y, _, justify in sheet["pins"]:
+            if pin == name:
+                points.append((sheet["x2"] if justify == "right" else x, y))
+    return points
+
+
+def _assert_one_bus_net(sch: str, points: List[Tuple[float, float]]) -> list:
+    """Assert ``points`` all lie on one bus net; return that net's segments."""
+    net = _bus_net_of(sch, points[0])
+    assert net, f"no bus at {points[0]}"
+    for p in points[1:]:
+        assert any(_on_seg_pt(p, s) for s in net), (p, net)
+    return net
+
+
+def _labels_on_net(sch: str, pattern: str, net: list) -> int:
+    """Number of local labels matching ``pattern`` anchored on ``net``."""
+    return sum(any(_on_seg_pt(p, s) for s in net) for p in _label_points(sch, pattern))
+
+
+def _junctions(sch: str) -> List[Tuple[float, float]]:
+    """``(x, y)`` of every junction in ``sch``."""
+    return [
+        (round(float(a), 2), round(float(b), 2))
+        for a, b in re.findall(rf"\(junction\s+\(at {_NUM} {_NUM}\)", sch)
+    ]
+
+
+def test_sibling_bus_pins_joined(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _siblings, "sib", draw_wires=True)
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    pins = _sheet_pin_points(top_sch, "D[0..1]")
+    assert len(pins) == 2
+    net = _assert_one_bus_net(top_sch, pins)
+    assert _labels_on_net(top_sch, r"D\[0\.\.1\]", net) == 1
+    assert top_sch.count('(label "D[0..1]"') == 1
+    assert _count(top_sch, "bus_entry") == 0
+    assert bus_shape_problems(top_sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def test_sibling_bus_pins_joined_without_wires(tmp_path: Path, monkeypatch) -> None:
+    """draw_wires=False: the two facing pins share a row and nothing lies
+    between the sheets, so one straight bus line joins them (no stubs)."""
     base, drawn = _both(tmp_path, monkeypatch, _siblings, "sib")
 
     top_sch = (drawn / "top.kicad_sch").read_text()
-    assert _count(top_sch, "bus") == 2
-    assert _count(top_sch, "bus_entry") == 0
-    assert top_sch.count('(label "D[0..1]"') == 2
+    pins = _sheet_pin_points(top_sch, "D[0..1]")
+    assert len(pins) == 2
+    assert pins[0][1] == pins[1][1], "fixture: facing pins on one row"
+    net = _assert_one_bus_net(top_sch, pins)
+    assert len(_bus_segments(top_sch)) == len(net) == 1
+    (x1, y1, x2, y2) = net[0]
+    assert y1 == y2 and {x1, x2} == {pins[0][0], pins[1][0]}
+    assert top_sch.count('(label "D[0..1]"') == 1
+    assert _labels_on_net(top_sch, r"D\[0\.\.1\]", net) == 1
+    assert bus_shape_problems(top_sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def _three_siblings() -> Callable:
+    """top -> mcu(data), mem(data), dsp(data); top itself has no components."""
+
+    def leaf(name: str, value: str) -> Callable:
+        @circuit(name=name)
+        def sheet(data):
+            gnd = Net(f"GND_{name.upper()}")
+            for n in data:
+                r = Component(ref="R", value=value, **R)
+                r[1] += n
+                r[2] += gnd
+
+        return sheet
+
+    mcu, mem, dsp = leaf("mcu", "10k"), leaf("mem", "1k"), leaf("dsp", "4k7")
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 2)
+        mcu(data)
+        mem(data)
+        dsp(data)
+
+    return top
+
+
+def _siblings_parent_pins() -> Callable:
+    """top -> mcu(data), mem(data); top's own resistors hold D0 and D1 too."""
+
+    @circuit(name="mcu")
+    def mcu(data):
+        gnd = Net("GND_U")
+        for n in data:
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+
+    @circuit(name="mem")
+    def mem(data):
+        gnd = Net("GND_M")
+        for n in data:
+            r = Component(ref="R", value="1k", **R)
+            r[1] += n
+            r[2] += gnd
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 2)
+        gnd = Net("GND_T")
+        for n in data:
+            r = Component(ref="R", value="4k7", **R)
+            r[1] += n
+            r[2] += gnd
+        mcu(data)
+        mem(data)
+
+    return top
+
+
+def test_three_sibling_bus_t_join(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _three_siblings, "sib3", draw_wires=True)
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    pins = _sheet_pin_points(top_sch, "D[0..1]")
+    assert len(pins) == 3
+    net = _assert_one_bus_net(top_sch, pins)
+    assert len(net) == len(_bus_segments(top_sch)), "a bus piece off the net"
+    assert any(any(_on_seg_pt(j, s) for s in net) for j in _junctions(top_sch))
+    assert _labels_on_net(top_sch, r"D\[0\.\.1\]", net) == 1
+    assert bus_shape_problems(top_sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def test_three_sibling_bus_without_wires_joins_facing_pair(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """draw_wires=False, three sheets in a row: the middle sheet blocks a
+    straight line to the first, so only the facing middle/right pair is
+    joined; the first sheet's pin keeps a labelled stub (label join)."""
+    base, drawn = _both(tmp_path, monkeypatch, _three_siblings, "sib3")
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    pins = sorted(_sheet_pin_points(top_sch, "D[0..1]"))
+    assert len(pins) == 3
+    pair = _assert_one_bus_net(top_sch, pins[1:])
+    assert len(pair) == 1 and pair[0][1] == pair[0][3], pair
+    stub = _bus_net_of(top_sch, pins[0])
+    assert stub and not any(_on_seg_pt(pins[1], s) for s in stub)
+    assert _labels_on_net(top_sch, r"D\[0\.\.1\]", pair) == 1
+    assert _labels_on_net(top_sch, r"D\[0\.\.1\]", stub) == 1
+    assert bus_shape_problems(top_sch) == []
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_parent_member_pins_get_entries_once(
+    tmp_path: Path, monkeypatch, draw_wires: bool
+) -> None:
+    """Parent resistors on D0/D1 plus two child sheets: one set of entries.
+
+    With draw_wires the entries hang off the joined bus at the first sheet
+    pin (a T, with a junction); without it neither straight line clears the
+    second sheet, so both pins keep labelled stubs and only the first
+    carries the entries.
+    """
+    base, drawn = _both(
+        tmp_path, monkeypatch, _siblings_parent_pins, "spp", draw_wires=draw_wires
+    )
+
+    top_sch = (drawn / "top.kicad_sch").read_text()
+    pins = sorted(_sheet_pin_points(top_sch, "D[0..1]"))
+    assert len(pins) == 2
+    assert _count(top_sch, "bus_entry") == 2
+    entries = _entry_starts(top_sch)
+    if draw_wires:
+        net = _assert_one_bus_net(top_sch, pins)
+        assert all(any(_on_seg_pt(e, s) for s in net) for e in entries)
+        assert any(any(_on_seg_pt(j, s) for s in net) for j in _junctions(top_sch))
+        assert top_sch.count('(label "D[0..1]"') == 1
+    else:
+        first, second = (_bus_net_of(top_sch, p) for p in pins)
+        assert not any(_on_seg_pt(pins[1], s) for s in first)
+        assert all(any(_on_seg_pt(e, s) for s in first) for e in entries)
+        assert top_sch.count('(label "D[0..1]"') == 2
+    assert bus_shape_problems(top_sch) == []
 
     erc, nets = _kicad_check(drawn, "top")
     _, base_nets = _kicad_check(base, "top")
@@ -682,11 +882,10 @@ def _sheet_pin_stub_start(sch: str, name: str) -> tuple:
 
 
 def test_parent_hub_pins_wired(tmp_path: Path, monkeypatch) -> None:
-    """Parent-side hub: J's pins wired at a row, the sheet-pin stub bare.
+    """Parent-side hub: J's pins wired at a row, the sheet pin joined to it.
 
-    The sheet-pin stub sits too close to the row's lead for a 1-3 leg bus
-    path (both bus label texts are in the way), so the two join through
-    their shared D[0..3] label: the label fallback.
+    The sheet pin's bus is routed to the row's lead end: one bus net, named
+    once (by the row's D[0..3] label), with entries only at the row.
     """
     base, drawn = _both(tmp_path, monkeypatch, _parent_hub, "ph", draw_wires=True)
 
@@ -695,20 +894,19 @@ def test_parent_hub_pins_wired(tmp_path: Path, monkeypatch) -> None:
     assert len(pins) == 4
     assert _wires_ending_at(sch, pins) == 4
     assert not (_label_points(sch, r"D\d") & pins), "pin-level member label left"
-    # Only the row has entries: the sheet-pin stub dropped the row-wired members.
+    # Only the row has entries: the sheet pin carries no row-wired member.
     assert _count(sch, "bus_entry") == 4
 
     sheet_bus = _bus_net_of(sch, _sheet_pin_stub_start(sch, "D[0..3]"))
-    assert sheet_bus, "no bus stub at the sheet pin"
+    assert sheet_bus, "no bus at the sheet pin"
     entries = _entry_starts(sch)
-    assert not any(
-        _on_seg_pt(e, s) for e in entries for s in sheet_bus
-    ), "sheet-pin stub has entries or got routed to the row"
-    # Label fallback: one D[0..3] label on each of the two buses.
-    labels = _label_points(sch, r"D\[0\.\.3\]")
-    entry_bus = _bus_net_of(sch, entries[0])
-    assert sum(any(_on_seg_pt(p, s) for s in sheet_bus) for p in labels) == 1
-    assert sum(any(_on_seg_pt(p, s) for s in entry_bus) for p in labels) == 1
+    assert all(
+        any(_on_seg_pt(e, s) for s in sheet_bus) for e in entries
+    ), "sheet pin not joined to the row"
+    assert len(sheet_bus) == len(_bus_segments(sch)), "a bus piece off the net"
+    assert _labels_on_net(sch, r"D\[0\.\.3\]", sheet_bus) == 1
+    assert sch.count('(label "D[0..3]"') == 1
+    assert bus_shape_problems(sch) == []
 
     erc, nets = _kicad_check(drawn, "top")
     _, base_nets = _kicad_check(base, "top")
@@ -789,11 +987,10 @@ def test_wide_group_bus_uses_alias(tmp_path: Path, monkeypatch) -> None:
     assert full not in top_sch and full not in child_sch
     assert _count(top_sch, "bus_entry") == 8
     assert _count(child_sch, "bus_entry") == 8
-    # The parent's sheet-pin stub now carries its 8 entries (no group stubs
-    # take them over) and clears the resistors' vertical pin labels only with
-    # a long lead; the lead-length check is dropped until the boundary stub
-    # layout is reworked. Segments entering a sheet or symbol box still fail.
-    problems = [p for p in _bus_geometry_problems(drawn) if " lead " not in p]
+    # The parent's sheet-pin stub carries the 8 entries; it turns away from
+    # the resistors' pin labels instead of growing a long lead.
+    problems = _bus_geometry_problems(drawn)
+    assert bus_shape_problems(top_sch) == []
     assert not problems, problems
 
     erc, nets = _kicad_check(drawn, "top")
