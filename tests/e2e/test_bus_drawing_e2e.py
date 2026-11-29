@@ -113,6 +113,7 @@ def _both(
     """Generate baseline (stubs off) and drawn (stubs on) projects."""
     base = _generate(tmp_path, monkeypatch, make_top, name, False, draw_wires)
     drawn = _generate(tmp_path, monkeypatch, make_top, name, True, draw_wires)
+    _assert_shape_clean(drawn)
     return base, drawn
 
 

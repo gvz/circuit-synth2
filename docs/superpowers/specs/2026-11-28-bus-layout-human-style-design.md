@@ -1,7 +1,7 @@
 # Bus layout like a human draws it — design
 
 Date: 2026-11-28
-Status: draft, awaiting approval
+Status: implemented. Deviations: pass-through child lead from sheet pin to hierarchical label is 2.54 mm; shape checker treats a free bus end within 1.27 mm of a sheet pin x (same y) as carrying the pin (writer places right-edge pins at sheet_right - 1.27).
 Builds on: `2026-11-28-bus-support-design.md` (merged at `d07fbe31`).
 Repo: circuit-synth only. kicad-sch-api needs no change.
 
