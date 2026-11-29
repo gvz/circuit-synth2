@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen import bus_drawing
 from circuit_synth.kicad.sch_gen.bus_drawing import _label_text_rect, stub
 
@@ -123,7 +124,12 @@ def test_bbox_contains_label_text_rects_and_exceeds_segments(out):
     xs = [v for s in (*d.bus_segments, *d.member_wires) for v in (s[0], s[2])]
     ys = [v for s in (*d.bus_segments, *d.member_wires) for v in (s[1], s[3])]
     seg_bounds = (min(xs), min(ys), max(xs), max(ys))
-    assert r.x1 < seg_bounds[0] or r.y1 < seg_bounds[1] or r.x2 > seg_bounds[2] or r.y2 > seg_bounds[3]
+    assert (
+        r.x1 < seg_bounds[0]
+        or r.y1 < seg_bounds[1]
+        or r.x2 > seg_bounds[2]
+        or r.y2 > seg_bounds[3]
+    )
 
 
 @pytest.mark.parametrize("out", [(1, 0), (0, 1), (-1, 0), (0, -1)])
@@ -142,3 +148,48 @@ def test_bus_label_text_stays_on_lead_clear_of_run(out):
     assert max(proj) <= end + 1e-6, "text crosses the turn into the run"
     run = d.bus_segments[1]
     assert (run[0], run[1]) == (lead[2], lead[3])
+
+
+def test_members_with_pins_keeps_bus_order_and_pinned_only():
+    bus = BusRef("D", 4, 0)
+    got = bus_drawing.members_with_pins(bus, ["D3", "D0", "D2"], {"D0", "D3", "X"})
+    assert got == ["D0", "D3"]
+
+
+def test_members_with_pins_group_bus_uses_member_order():
+    bus = BusRef("USB", 2, 0, members=("USB_P", "USB_N"))
+    got = bus_drawing.members_with_pins(bus, ["USB_N", "USB_P"], {"USB_N", "USB_P"})
+    assert got == ["USB_P", "USB_N"]
+
+
+def test_stub_left_of_stays_left_and_below_and_on_pitch():
+    d, extent = bus_drawing.stub_left_of(50.8, 25.4, "D[0..3]", D4)
+    assert extent.x2 <= 50.8 + 1e-6
+    assert extent.y1 >= 25.4 - 1e-6
+    assert all(abs(v / 2.54 - round(v / 2.54)) < 1e-6 for v in d.anchor)
+    # The hierarchical label is part of the extent, left of the anchor.
+    assert extent.x1 < d.anchor[0] - 5
+
+
+def test_boundary_stubs_clear_neighbour_labels():
+    edge, y = 58.42, 22.86
+    neighbour = _label_text_rect(
+        bus_drawing.LabelSpec("A_VERY_LONG_NET", edge, y + 2.54, 0)
+    )
+    (d,) = bus_drawing.boundary_stubs([(edge, y, "D[0..3]", D4)], [neighbour])
+    assert d.bus_segments[1][0] > neighbour.x2
+    rects = bus_drawing.drawing_rects(d)
+    assert not any(r.intersects(neighbour) for r in rects)
+
+
+def test_boundary_stubs_nest_without_touching():
+    edge = 58.42
+    pins = [
+        (edge, 22.86, "A[0..3]", ["A0", "A1", "A2", "A3"]),
+        (edge, 25.4, "B[0..1]", ["B0", "B1"]),
+    ]
+    upper, lower = bus_drawing.boundary_stubs(pins, [])
+    assert upper.bus_segments[1][0] > lower.bus_segments[1][0]
+    a = bus_drawing.drawing_rects(upper)
+    b = bus_drawing.drawing_rects(lower)
+    assert not any(r.intersects(o) for r in a for o in b)

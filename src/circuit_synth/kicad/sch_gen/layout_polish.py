@@ -881,6 +881,16 @@ def _polish_colliding_labels(
             lb["justify_v"] = "bottom"
 
     can_extend_wires = allow_wire_extensions and len(wire_segs) > 0
+    bus_segs = [
+        (
+            float(w["points"][0]["x"]),
+            float(w["points"][0]["y"]),
+            float(w["points"][-1]["x"]),
+            float(w["points"][-1]["y"]),
+        )
+        for w in data.get("wires", [])
+        if w.get("wire_type") == "bus" and len(w.get("points", [])) >= 2
+    ]
 
     for idx, (lb, is_h) in enumerate(entries):
         pos = lb.get("position", {})
@@ -889,6 +899,10 @@ def _polish_colliding_labels(
         # Never rotate or move labels attached to hierarchical sheet pins (directly,
         # via short stub, or placed 1.27 mm off the sheet border next to a sheet pin).
         if any(_pt_near(lx, ly, sx, sy, tol=2.6) for sx, sy in sheet_connected_pts):
+            continue
+        # Bus labels (bus_drawing) sit on their bus with the text over it on
+        # purpose; the wire-overlap cost would otherwise rotate them off it.
+        if any(_point_to_segment_dist(lx, ly, *seg) < 0.05 for seg in bus_segs):
             continue
         orig_rot = float(lb.get("rotation", 0.0)) % 360.0
         is_pin = any(_pt_near(lx, ly, px, py) for px, py in pin_points)

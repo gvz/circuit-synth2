@@ -105,6 +105,8 @@ from ...core.circuit import Circuit
 from ..core.symbol_cache import get_symbol_cache
 from ..schematic.sheet_interface import globally_shared_net_names
 from .collision_manager import SHEET_MARGIN
+from . import bus_drawing
+from .bus_drawing import BusDrawing, boundary_stubs, members_with_pins, stub_left_of
 from .bus_labels import buses_shared_with_parent, collapse_bus_pins
 from .sheet_pins import parent_instances, shared_net_names
 from .integrated_reference_manager import IntegratedReferenceManager
@@ -485,7 +487,6 @@ class SchematicWriter:
         )
         component_labels = self._add_pin_level_net_labels()
         self._add_no_connect_flags()
-        self._add_bus_hierarchical_labels()
         labels_time = time.perf_counter() - labels_start
         logger.info(f"✅ STEP 3/8: Net labels added in {labels_time*1000:.2f}ms")
         logger.debug(
@@ -499,6 +500,7 @@ class SchematicWriter:
         )
         logger.info(f"⚡ STEP 4/8: Adding {subcircuit_count} subcircuit sheets...")
         self._add_subcircuit_sheets()
+        self._add_bus_drawings()
         sheets_time = time.perf_counter() - sheets_start
         logger.info(f"✅ STEP 4/8: Subcircuit sheets added in {sheets_time*1000:.2f}ms")
 
@@ -2295,6 +2297,172 @@ class SchematicWriter:
             )
             logger.debug(f"Added bus hierarchical label {ref.label}")
 
+    def _pinned_net_names(self, include_child_sheets: bool) -> Set[str]:
+        """Nets with a component pin on this sheet, optionally plus child-sheet nets.
+
+        Args:
+            include_child_sheets: Also count nets that continue into a child
+                sheet of this sheet (its sheet pins).
+        """
+        nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        pinned = {net.name for net in nets if getattr(net, "connections", None)}
+        if include_child_sheets:
+            for child_info in self.circuit.child_instances or []:
+                pinned.update(
+                    shared_net_names(self.circuit, child_info, self.all_subcircuits)
+                )
+        return pinned
+
+    def _append_local_label(
+        self, text: str, x: float, y: float, rotation: float
+    ) -> None:
+        """Append a local label dict in the same format as ``_append_net_label``."""
+        from ..schematic.label_utils import calculate_hierarchical_label_justify
+
+        self.schematic._data.setdefault("labels", []).append(
+            {
+                "uuid": str(uuid_module.uuid4()),
+                "position": {"x": x, "y": y},
+                "text": text,
+                "label_type": LabelType.LOCAL.value,
+                "rotation": float(rotation),
+                "size": 1.27,
+                "justify_h": calculate_hierarchical_label_justify(rotation),
+                "justify_v": "bottom",
+            }
+        )
+
+    def _write_bus_drawing(self, drawing: BusDrawing, hierarchical: bool) -> None:
+        """Write one bus stub to the sheet's ``_data``.
+
+        Bus segments go to ``wires`` as two-point ``wire_type="bus"`` entries
+        (KiCad refuses longer buses), bus entries to ``bus_entries``, member
+        wires to ``wires`` and member labels through ``_append_net_label``.
+        The bus is named by a local label at ``drawing.bus_label`` or, with
+        ``hierarchical=True``, by a bidirectional hierarchical label at
+        ``drawing.anchor`` pointing away from the bus.
+
+        Args:
+            drawing: Stub geometry in sheet coordinates.
+            hierarchical: True on a child sheet (the stub carries the sheet's
+                hierarchical label), False on the parent.
+        """
+        from ..schematic.label_utils import calculate_hierarchical_label_justify
+
+        data = self.schematic._data
+        wires = data.setdefault("wires", [])
+        for x1, y1, x2, y2 in drawing.bus_segments:
+            wires.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "points": [{"x": x1, "y": y1}, {"x": x2, "y": y2}],
+                    "wire_type": "bus",
+                }
+            )
+        entries = data.setdefault("bus_entries", [])
+        for ax, ay, sx, sy in drawing.entries:
+            entries.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "position": {"x": ax, "y": ay},
+                    "size": {"x": sx, "y": sy},
+                    "stroke_width": 0.0,
+                    "stroke_type": "default",
+                }
+            )
+        for x1, y1, x2, y2 in drawing.member_wires:
+            wires.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "points": [{"x": x1, "y": y1}, {"x": x2, "y": y2}],
+                }
+            )
+        nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        nets_by_name = {net.name: net for net in nets}
+        for lab in drawing.member_labels:
+            self._append_net_label(
+                nets_by_name.get(lab.text), lab.text, lab.x, lab.y, lab.rotation
+            )
+        if hierarchical:
+            # Point away from the bus: the opposite of the lead's direction.
+            (ax, ay), (cx, cy) = drawing.anchor, drawing.bus_segments[0][2:]
+            if cx != ax:
+                rotation = 180.0 if cx > ax else 0.0
+            else:
+                rotation = 90.0 if cy > ay else 270.0
+            data.setdefault("hierarchical_labels", []).append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "position": {"x": ax, "y": ay},
+                    "text": drawing.bus_label.text,
+                    "rotation": rotation,
+                    "size": 1.27,
+                    "shape": "bidirectional",
+                    "justify": calculate_hierarchical_label_justify(rotation),
+                }
+            )
+        else:
+            lab = drawing.bus_label
+            self._append_local_label(lab.text, lab.x, lab.y, lab.rotation)
+
+    def _add_bus_drawings(self) -> None:
+        """Draw a bus stub carrying each bus this sheet shares with its parent.
+
+        The stubs go left of everything already on the sheet (components,
+        labels, wires and child sheets), stacked top to bottom; layout polish
+        later shifts the sheet back inside the frame. Each stub has an entry
+        and member label for every member with a pin on this sheet or one
+        that continues into a child sheet of it. With ``bus_drawing.ENABLED``
+        False the free-floating hierarchical labels of earlier versions are
+        written instead.
+        """
+        if not bus_drawing.ENABLED:
+            self._add_bus_hierarchical_labels()
+            return
+        buses = buses_shared_with_parent(self.circuit, self.all_subcircuits)
+        if not buses:
+            return
+        from .layout_polish import _compute_content_bounds
+
+        crossing: Set[str] = set()
+        for parent, child_info in parent_instances(self.circuit, self.all_subcircuits):
+            crossing.update(shared_net_names(parent, child_info, self.all_subcircuits))
+        nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        pinned = self._pinned_net_names(include_child_sheets=True)
+        content = _compute_content_bounds(
+            self.schematic, getattr(self, "_power_symbols_to_fix", None) or []
+        )
+        right_x = (content.x1 if content else 50.8) - 5.08
+        top_y = content.y1 if content else 25.4
+        for ref in buses:
+            names = [
+                net.name
+                for net in nets
+                if getattr(net, "bus", None) is not None
+                and net.bus.name == ref.name
+                and net.name in crossing
+            ]
+            members = members_with_pins(ref, names, pinned)
+            drawing, extent = stub_left_of(right_x, top_y, ref.label, members)
+            self._write_bus_drawing(drawing, hierarchical=True)
+            top_y = extent.y2 + 2.54
+            logger.info(
+                f"Drew bus stub {ref.label} with {len(members)} entries at "
+                f"({drawing.anchor[0]}, {drawing.anchor[1]})"
+            )
+
     def _write_wiring_result(
         self, wiring: WiringResult, nets_by_name: Dict[str, object]
     ) -> None:
@@ -2399,12 +2567,24 @@ class SchematicWriter:
                 else child_circ.nets
             )
 
+            # Bus label -> (bus, crossing member names), for the parent stubs.
+            bus_pins: Dict[str, Tuple[object, List[str]]] = {}
+            if bus_drawing.ENABLED:
+                for net in child_nets:
+                    bus = getattr(net, "bus", None)
+                    if bus is not None and net.name in pin_list:
+                        bus_pins.setdefault(bus.label, (bus, []))[1].append(net.name)
+
             # Use pre-calculated position and size from placement
             # These were set by _place_components() text-flow algorithm
             cx = child_info.get("x", 50.0)
             cy = child_info.get("y", 50.0)
             width = child_info.get("sheet_width", child_info.get("width", 30.0))
             height = child_info.get("sheet_height", child_info.get("height", 30.0))
+            if bus_pins:
+                # A bus stub starts on the sheet's right edge: keep that edge on
+                # the 1.27 mm grid so the stub and its entries are too.
+                width = round(math.ceil(width / 1.27 - 1e-9) * 1.27, 4)
 
             # Calculate sheet position (upper-left corner) and snap to grid
             # KiCad uses 50mil (1.27mm) grid
@@ -2439,6 +2619,8 @@ class SchematicWriter:
                     [n for n in pin_list if n in globally_shared], child_nets
                 )
             )
+            stub_pins: List[Tuple[float, float, str, List[str]]] = []
+            join_label_rects: List[object] = []
             pin_list = collapse_bus_pins(pin_list, child_nets)
             for i, net_name in enumerate(pin_list):
                 # Ensure pin positions are grid-aligned
@@ -2480,7 +2662,20 @@ class SchematicWriter:
                 # without a wire, which is exactly what's needed here since
                 # every sibling's sheet pin for this net lives on this same
                 # parent page.
+                if net_name in bus_pins:
+                    # The bus stub (below) carries the bus label instead.
+                    bus, names = bus_pins[net_name]
+                    members = members_with_pins(
+                        bus, names, self._pinned_net_names(include_child_sheets=False)
+                    )
+                    stub_pins.append((pin_x, pin_y, net_name, members))
+                    continue
                 if net_name in join_names:
+                    join_label_rects.append(
+                        bus_drawing.label_text_rect(
+                            bus_drawing.LabelSpec(net_name, pin_x, pin_y, 0.0)
+                        )
+                    )
                     sibling_join_label = Label(
                         uuid=str(uuid_module.uuid4()),
                         position=Point(pin_x, pin_y),
@@ -2506,6 +2701,14 @@ class SchematicWriter:
                                 "size": sibling_join_label.size,
                             }
                         )
+
+            for drawing in boundary_stubs(stub_pins, join_label_rects):
+                self._write_bus_drawing(drawing, hierarchical=False)
+                logger.info(
+                    f"Drew bus stub {drawing.bus_label.text} at sheet pin "
+                    f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
+                    f"{len(drawing.entries)} entries"
+                )
 
             # Add sheet to schematic _data directly to bypass kicad-sch-api methods
             if not hasattr(self.schematic, "_data"):
