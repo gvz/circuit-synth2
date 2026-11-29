@@ -1,0 +1,112 @@
+"""Tests for bus stub geometry."""
+
+import math
+
+import pytest
+
+from circuit_synth.kicad.sch_gen import bus_drawing
+from circuit_synth.kicad.sch_gen.bus_drawing import stub
+
+ANCHOR = (58.42, 21.59)
+D4 = ["D0", "D1", "D2", "D3"]
+
+
+def _on_seg(p, seg):
+    x, y = p
+    x1, y1, x2, y2 = seg
+    return (
+        min(x1, x2) - 1e-6 <= x <= max(x1, x2) + 1e-6
+        and min(y1, y2) - 1e-6 <= y <= max(y1, y2) + 1e-6
+    )
+
+
+def _on_grid(v):
+    return abs(v / 1.27 - round(v / 1.27)) < 1e-6
+
+
+def _all_coords(d):
+    out = []
+    for s in (*d.bus_segments, *d.member_wires):
+        out += list(s)
+    for ax, ay, sx, sy in d.entries:
+        out += [ax, ay, ax + sx, ay + sy]
+    for lab in (d.bus_label, *d.member_labels):
+        out += [lab.x, lab.y]
+    return out
+
+
+def _check_invariants(d, members):
+    assert len(d.entries) == len(members) == len(d.member_wires)
+    starts = set()
+    for ax, ay, sx, sy in d.entries:
+        assert any(_on_seg((ax, ay), s) for s in d.bus_segments)
+        assert abs(abs(sx) - 2.54) < 1e-6 and abs(abs(sy) - 2.54) < 1e-6
+        far = (round(ax + sx, 4), round(ay + sy, 4))
+        hits = [w for w in d.member_wires if (round(w[0], 4), round(w[1], 4)) == far]
+        assert len(hits) == 1
+        starts.add((ax, ay))
+    assert len(starts) == len(members)
+    assert [m.text for m in d.member_labels] == list(members)
+    for lab, wire in zip(d.member_labels, d.member_wires):
+        assert (lab.x, lab.y) == (wire[2], wire[3])
+    assert all(_on_grid(v) for v in _all_coords(d))
+
+
+def test_stub_on_grid():
+    d = stub(ANCHOR, (1, 0), "D[0..3]", D4)
+    assert all(_on_grid(v) for v in _all_coords(d))
+
+
+def test_stub_entries_touch_bus_and_wires():
+    d = stub(ANCHOR, (1, 0), "D[0..3]", D4)
+    _check_invariants(d, D4)
+    assert len({(e[0], e[1]) for e in d.entries}) == 4
+
+
+def test_stub_labels():
+    d = stub(ANCHOR, (1, 0), "D[0..3]", D4)
+    assert d.bus_label.text == "D[0..3]"
+    assert _on_seg((d.bus_label.x, d.bus_label.y), d.bus_segments[0])
+    assert [m.text for m in d.member_labels] == D4
+    for lab, wire in zip(d.member_labels, d.member_wires):
+        assert (lab.x, lab.y) == (wire[2], wire[3])
+    assert d.bus_segments[0][:2] == pytest.approx(ANCHOR)
+    assert d.anchor == pytest.approx(ANCHOR)
+
+
+def test_bare_stub():
+    d = stub(ANCHOR, (1, 0), "D[0..3]", [])
+    assert d.entries == () and d.member_wires == () and d.member_labels == ()
+    assert len(d.bus_segments) == 1
+    assert d.bus_label.text == "D[0..3]"
+
+
+@pytest.mark.parametrize("members", [["EN0"], [f"D{i}" for i in range(32)]])
+def test_stub_width_one_and_wide(members):
+    d = stub(ANCHOR, (1, 0), "BUS", members)
+    _check_invariants(d, members)
+
+
+def test_stub_outward_left():
+    d = stub(ANCHOR, (-1, 0), "D[0..3]", D4)
+    _check_invariants(d, D4)
+    for s in (*d.bus_segments, *d.member_wires):
+        assert s[0] <= ANCHOR[0] + 1e-6 and s[2] <= ANCHOR[0] + 1e-6
+    for ax, ay, sx, sy in d.entries:
+        assert ax + sx <= ANCHOR[0] + 1e-6
+
+
+@pytest.mark.parametrize("out", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_stub_all_directions_and_bbox(out):
+    d = stub(ANCHOR, out, "D[0..3]", D4)
+    _check_invariants(d, D4)
+    r = d.bbox()
+    for s in (*d.bus_segments, *d.member_wires):
+        assert r.contains(s[0], s[1]) and r.contains(s[2], s[3])
+    for lab in (d.bus_label, *d.member_labels):
+        assert r.contains(lab.x, lab.y)
+    assert r.width > 0 and r.height > 0
+
+
+def test_enabled_flag_default():
+    assert bus_drawing.ENABLED is True
