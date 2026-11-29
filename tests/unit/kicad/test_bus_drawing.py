@@ -5,7 +5,7 @@ import math
 import pytest
 
 from circuit_synth.kicad.sch_gen import bus_drawing
-from circuit_synth.kicad.sch_gen.bus_drawing import stub
+from circuit_synth.kicad.sch_gen.bus_drawing import _label_text_rect, stub
 
 ANCHOR = (58.42, 21.59)
 D4 = ["D0", "D1", "D2", "D3"]
@@ -110,3 +110,35 @@ def test_stub_all_directions_and_bbox(out):
 
 def test_enabled_flag_default():
     assert bus_drawing.ENABLED is True
+
+
+@pytest.mark.parametrize("out", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_bbox_contains_label_text_rects_and_exceeds_segments(out):
+    d = stub(ANCHOR, out, "D[0..3]", D4)
+    r = d.bbox()
+    for lab in (d.bus_label, *d.member_labels):
+        t = _label_text_rect(lab)
+        for x, y in ((t.x1, t.y1), (t.x2, t.y1), (t.x1, t.y2), (t.x2, t.y2)):
+            assert r.contains(x, y), (lab.text, x, y)
+    xs = [v for s in (*d.bus_segments, *d.member_wires) for v in (s[0], s[2])]
+    ys = [v for s in (*d.bus_segments, *d.member_wires) for v in (s[1], s[3])]
+    seg_bounds = (min(xs), min(ys), max(xs), max(ys))
+    assert r.x1 < seg_bounds[0] or r.y1 < seg_bounds[1] or r.x2 > seg_bounds[2] or r.y2 > seg_bounds[3]
+
+
+@pytest.mark.parametrize("out", [(1, 0), (0, 1), (-1, 0), (0, -1)])
+def test_bus_label_text_stays_on_lead_clear_of_run(out):
+    d = stub(ANCHOR, out, "D[0..3]", D4)
+    lead = d.bus_segments[0]
+    t = _label_text_rect(d.bus_label)
+    ox, oy = out
+
+    def along(x, y):
+        return (x - lead[0]) * ox + (y - lead[1]) * oy
+
+    end = along(lead[2], lead[3])
+    proj = [along(x, y) for x in (t.x1, t.x2) for y in (t.y1, t.y2)]
+    assert min(proj) >= -1e-6, "text starts before the anchor"
+    assert max(proj) <= end + 1e-6, "text crosses the turn into the run"
+    run = d.bus_segments[1]
+    assert (run[0], run[1]) == (lead[2], lead[3])
