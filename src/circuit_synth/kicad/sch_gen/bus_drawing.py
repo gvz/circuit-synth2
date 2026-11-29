@@ -12,14 +12,20 @@ Layout for ``outward=(1, 0)`` (the run turns toward +y)::
                         |
 """
 
+import re
 from dataclasses import dataclass
 from typing import AbstractSet, Dict, List, Optional, Sequence, Set, Tuple
 
 from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect, snap
+from circuit_synth.kicad.sch_gen.local_wiring.groups import pin_sort_key
 from circuit_synth.kicad.sch_gen.local_wiring.router import (
     _LABEL_ROTATION,
+    Router,
+    Segment,
+    _contact,
     _estimate_label_rect,
+    paths,
 )
 
 Seg = Tuple[float, float, float, float]
@@ -200,15 +206,20 @@ def hierarchical_label_rect(drawing: BusDrawing, rotation: float) -> Rect:
     return rect.union(rect.translated(shift_x, shift_y))
 
 
-def drawing_rects(drawing: BusDrawing, with_bus_label: bool = True) -> List[Rect]:
+def drawing_rects(
+    drawing: BusDrawing, with_bus_label: bool = True, with_member_wires: bool = True
+) -> List[Rect]:
     """Fine-grained keep-out boxes of a stub: segments, entries and label texts.
 
     Unlike :meth:`BusDrawing.bbox` this leaves the empty corner beside the
     turn free, so two stubs can nest without their boxes overlapping.
+    ``with_member_wires=False`` leaves out the member wires (for a
+    :func:`row_wiring` drawing, whose wires end on the pins of a symbol).
     """
     c = _SEG_CLEARANCE
     rects = []
-    for x1, y1, x2, y2 in (*drawing.bus_segments, *drawing.member_wires):
+    wires = drawing.member_wires if with_member_wires else ()
+    for x1, y1, x2, y2 in (*drawing.bus_segments, *wires):
         rects.append(
             Rect(min(x1, x2) - c, min(y1, y2) - c, max(x1, x2) + c, max(y1, y2) + c)
         )
@@ -448,4 +459,259 @@ def stub_beside(
         rects = drawing_rects(drawing)
         if not any(r.intersects(o) for r in rects for o in near):
             return drawing
+    return None
+
+
+# --- Stage 2: wire a bus straight to a component's pin row -----------------
+
+#: ``(net, x, y, outward)`` of one member pin.
+RowPin = Tuple[str, float, float, Tuple[int, int]]
+
+
+def _ref_key(ref: str) -> Tuple[str, Tuple[int, int, str], str]:
+    """Natural sort key for references: prefix, then number (``U2`` < ``U10``)."""
+    m = re.match(r"^(\D*)(\d*)(.*)$", ref)
+    prefix, number, rest = m.groups() if m else (ref, "", "")
+    return prefix, pin_sort_key(number) if number else (1, 0, ""), rest
+
+
+def bus_hub(
+    groups: Sequence[Tuple[Set[str], List[str]]],
+    member_pins: Dict[str, List[Tuple[str, str]]],
+    multi_unit: Set[str],
+) -> Optional[str]:
+    """The component holding the most member pins of a bus on one sheet.
+
+    Args:
+        groups: ``(group refs, members)`` per group holding member pins (as
+            :func:`bus_groups` returns); only references in these count.
+        member_pins: Reference -> ``(member net, pin number)`` per member pin.
+        multi_unit: References that never qualify (multi-unit symbols).
+
+    Returns:
+        The reference with the most member pins, ties going to the lowest
+        reference in natural order (``U1`` before ``U2`` before ``U10``), or
+        None when no reference qualifies.
+    """
+    refs = {ref for group_refs, _ in groups for ref in group_refs}
+    candidates = [ref for ref in refs if member_pins.get(ref) and ref not in multi_unit]
+    if not candidates:
+        return None
+    return min(candidates, key=lambda ref: (-len(member_pins[ref]), _ref_key(ref)))
+
+
+def pin_row(pins: Sequence[RowPin]) -> bool:
+    """True if ``pins`` form one row a bus can be wired straight to.
+
+    At least two pins share one outward direction, lie on one line across
+    it and sit at 2.54 mm pitch along it with no gap. A lone pin is no row:
+    its stage 1 stub already sits beside it.
+    """
+    if len(pins) < 2:
+        return False
+    outward = {(int(p[3][0]), int(p[3][1])) for p in pins}
+    if len(outward) != 1:
+        return False
+    ox, oy = outward.pop()
+    if abs(ox) + abs(oy) != 1:
+        return False
+    across = {round(p[1] if ox else p[2], 4) for p in pins}
+    if len(across) != 1:
+        return False
+    along = sorted(round(p[2] if ox else p[1], 4) for p in pins)
+    return all(abs(b - a - _PITCH) < 1e-6 for a, b in zip(along, along[1:]))
+
+
+def row_offset(members: Sequence[str]) -> float:
+    """Distance from a pin row to its bus line: entry plus longest member label.
+
+    The member wire (``offset - 2.54`` mm) holds the longest member label
+    with at least 1.27 mm to spare; the result is a multiple of 2.54 mm.
+    """
+    widest = max(
+        (_estimate_label_rect((0.0, 0.0), name, 1, 0).width for name in members),
+        default=0.0,
+    )
+    return _ceil_pitch(widest + 1.27) + _PITCH
+
+
+def row_wiring(
+    pins: Sequence[RowPin],
+    bus_label: str,
+    offset: float,
+    lead: Optional[float] = None,
+    along: bool = False,
+) -> BusDrawing:
+    """Bus line beside a pin row, wired straight to each pin.
+
+    For pins with outward direction ``(dx, dy)`` the bus line runs parallel
+    to the row ``offset`` mm beyond the pin ends. Entry *k* starts on it one
+    pitch before its pin along the run (direction ``(dy, -dx)``) and steps
+    2.54 x 2.54 mm back toward the row; a wire runs from the entry's end to
+    the pin and carries the member label, anchored at the entry with its
+    text pointing at the pin. Two pitches before the first pin (point C) a
+    lead leaves the bus away from the row, or with ``along=True`` the bus
+    line itself continues straight on past C; the lead carries the bus
+    label (anchored at C, text over the lead) and its far end is
+    ``anchor``, where a routed bus joins.
+
+    Args:
+        pins: The row, as accepted by :func:`pin_row` (any order).
+        bus_label: The bus label text, e.g. ``"D[0..3]"``.
+        offset: Distance from the pin ends to the bus line, a multiple of
+            2.54 mm and at least 5.08 mm (see :func:`row_offset`).
+        lead: Lead length (default: just past the bus label text).
+        along: Continue the bus line as the lead instead of turning away
+            from the row (needs no room beyond the bus line).
+
+    Returns:
+        The drawing; entries, member wires and labels in run order.
+    """
+    dx, dy = (int(pins[0][3][0]), int(pins[0][3][1]))
+    ox, oy = -dx, -dy  # toward the pins
+    px, py = -oy, ox  # direction of the run
+    ordered = sorted(pins, key=lambda p: p[1] * px + p[2] * py)
+    if lead is None:
+        lead = _default_lead(bus_label)
+    lead = snap(lead)
+    offset = snap(offset)
+
+    def bus_point(p: RowPin, steps: int) -> Tuple[float, float]:
+        """Point on the bus line ``steps`` pitches along the run from ``p``."""
+        return (
+            snap(p[1] + dx * offset + px * steps * _PITCH),
+            snap(p[2] + dy * offset + py * steps * _PITCH),
+        )
+
+    cx, cy = bus_point(ordered[0], -2)
+    ex, ey = bus_point(ordered[-1], 0)
+    lx, ly = (-px, -py) if along else (dx, dy)
+    ax, ay = snap(cx + lx * lead), snap(cy + ly * lead)
+    segments = [(ax, ay, cx, cy), (cx, cy, ex, ey)]
+    label = LabelSpec(bus_label, cx, cy, _LABEL_ROTATION[(lx, ly)])
+
+    step_x, step_y = snap((ox + px) * _PITCH), snap((oy + py) * _PITCH)
+    toward_pin = _LABEL_ROTATION[(ox, oy)]
+    entries = []
+    wires = []
+    labels = []
+    for p in ordered:
+        sx, sy = bus_point(p, -1)
+        fx, fy = snap(sx + step_x), snap(sy + step_y)
+        entries.append((sx, sy, step_x, step_y))
+        wires.append((fx, fy, snap(p[1]), snap(p[2])))
+        labels.append(LabelSpec(p[0], fx, fy, toward_pin))
+
+    return BusDrawing(
+        bus_segments=tuple(segments),
+        entries=tuple(entries),
+        member_wires=tuple(wires),
+        bus_label=label,
+        member_labels=tuple(labels),
+        anchor=(ax, ay),
+    )
+
+
+def segment_clear(
+    router: Router,
+    seg: Seg,
+    net: str,
+    allow: Sequence[Tuple[float, float]] = (),
+) -> bool:
+    """True if ``seg`` on ``net`` may be drawn on ``router``'s sheet.
+
+    Applies the local-wiring collision model (:meth:`Router.blocked`: symbol
+    bodies, foreign pins, keepouts, touching other nets' wires) and also
+    refuses crossing any wire or bus, its own included: KiCad does not
+    connect a crossing, so a crossing would only confuse the reader.
+
+    Args:
+        router: Sheet routing state; its ``segments`` are the drawn wires.
+        seg: ``(x1, y1, x2, y2)``.
+        net: Net (or bus pseudo-net) the segment belongs to.
+        allow: Points where ``seg`` may touch wires of its own net.
+    """
+    candidate = Segment(*seg, net)
+    if router.blocked(candidate, list(allow)) is not None:
+        return False
+    for other in router.segments:
+        contact = _contact(candidate, other)
+        if contact is not None and contact[0] == "cross":
+            return False
+    return True
+
+
+def _route_candidates(
+    start: Tuple[float, float], end: Tuple[float, float], spread: int
+) -> List[List[Tuple[float, float]]]:
+    """Straight/L paths, then 3-leg paths by length (see :func:`route_bus`)."""
+    sx, sy = start
+    ex, ey = end
+    simple = paths(start, end)
+    detours = []
+    lo_x, hi_x = min(sx, ex) - spread * _PITCH, max(sx, ex) + spread * _PITCH
+    lo_y, hi_y = min(sy, ey) - spread * _PITCH, max(sy, ey) + spread * _PITCH
+    for k in range(int(round((hi_x - lo_x) / _PITCH)) + 1):
+        mx = snap(lo_x + k * _PITCH)
+        detours.append([start, (mx, sy), (mx, ey), end])
+    for k in range(int(round((hi_y - lo_y) / _PITCH)) + 1):
+        my = snap(lo_y + k * _PITCH)
+        detours.append([start, (sx, my), (ex, my), end])
+
+    def length(points: List[Tuple[float, float]]) -> float:
+        return sum(
+            abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in zip(points, points[1:])
+        )
+
+    # Drop degenerate legs (a detour through start's or end's own line).
+    cleaned = []
+    for points in detours:
+        pts = [points[0]]
+        for p in points[1:]:
+            if abs(p[0] - pts[-1][0]) > 1e-6 or abs(p[1] - pts[-1][1]) > 1e-6:
+                pts.append(p)
+        if len(pts) == 4:
+            cleaned.append(pts)
+    return simple + sorted(cleaned, key=length)
+
+
+def route_bus(
+    router: Router,
+    start: Tuple[float, float],
+    end: Tuple[float, float],
+    net: str,
+    spread: int = 8,
+) -> Optional[List[Seg]]:
+    """A Manhattan bus path from ``start`` to ``end``, or None.
+
+    Tries the straight or L-shaped candidates of
+    :func:`~circuit_synth.kicad.sch_gen.local_wiring.router.paths`, then
+    three-leg Z and U shapes whose middle leg sits up to ``spread`` pitches
+    beyond the two points, shortest first; every leg must pass
+    :func:`segment_clear` for ``net`` and may touch ``net``'s own segments
+    only at ``start`` and ``end``.
+
+    Args:
+        router: Sheet routing state.
+        start: First point (e.g. a stub's free end).
+        end: Last point (e.g. a row's lead end).
+        net: The bus pseudo-net.
+        spread: How far (in 2.54 mm pitches) a detour may reach.
+
+    Returns:
+        The path's segments (not added to ``router``).
+    """
+    for points in _route_candidates(start, end, spread):
+        legs = [(*p, *q) for p, q in zip(points, points[1:])]
+        last = len(legs) - 1
+        if all(
+            segment_clear(
+                router,
+                leg,
+                net,
+                ([start] if i == 0 else []) + ([end] if i == last else []),
+            )
+            for i, leg in enumerate(legs)
+        ):
+            return legs
     return None

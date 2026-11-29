@@ -34,6 +34,7 @@ except ImportError:
 
 import datetime
 import logging
+import dataclasses
 import math
 
 # Configure logging for this module
@@ -41,7 +42,7 @@ import os
 import time
 import uuid as uuid_module
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 log_level = os.environ.get("CIRCUIT_SYNTH_LOG_LEVEL", "WARNING")
 try:
@@ -109,6 +110,7 @@ from . import bus_drawing
 from ...core.bus import BusRef
 from .bus_drawing import (
     BusDrawing,
+    Seg,
     boundary_stubs,
     bus_groups,
     members_with_pins,
@@ -122,7 +124,26 @@ from .integrated_reference_manager import IntegratedReferenceManager
 from .local_wiring import plan as wiring_plan
 from .local_wiring.geometry import Rect, pin_outward, pin_position, symbol_rect
 from .local_wiring.layout import Placed
-from .local_wiring.router import WiringResult
+from .local_wiring.router import Router, Segment, WiringResult
+
+
+def _bus_net(label: str) -> str:
+    """Pseudo-net name a bus's segments carry in a :class:`Router`."""
+    return f"bus:{label}"
+
+
+def _drawing_segments(drawings: Sequence[BusDrawing]) -> List[Tuple[Seg, str]]:
+    """``(segment, net)`` of every bus segment and member wire of ``drawings``."""
+    out: List[Tuple[Seg, str]] = []
+    for drawing in drawings:
+        net = _bus_net(drawing.bus_label.text)
+        out.extend((seg, net) for seg in drawing.bus_segments)
+        out.extend(
+            (wire, lab.text)
+            for wire, lab in zip(drawing.member_wires, drawing.member_labels)
+        )
+    return out
+
 
 # from .kicad_formatter import format_kicad_schematic  # Removed - using integrated formatter
 from .shape_drawer import arc_s_expr, circle_s_expr, polyline_s_expr, rectangle_s_expr
@@ -355,6 +376,14 @@ class SchematicWriter:
         self._wiring_links: Optional[wiring_plan.RoutedLinks] = None
         self._wiring_pin_counts: Dict[str, int] = {}
         self._wiring_excluded: Set[str] = set()
+        # Pin-level labels by (ref, pin number), filled by step 3.
+        self._pin_labels: Dict[Tuple[str, str], Label] = {}
+        self._component_labels: Dict[str, List[Label]] = {}
+        # Parent-side bus stubs held back for stage 2 (draw_wires only):
+        # (stub pins, obstacle rects) per child sheet.
+        self._deferred_parent_stubs: List[
+            Tuple[List[Tuple[float, float, str, List[str]]], List[Rect]]
+        ] = []
 
         # Create KiCad API Schematic object using create() factory method
         self.schematic = Schematic.create(
@@ -2080,6 +2109,10 @@ class SchematicWriter:
 
         # Track which labels belong to which component
         component_labels = {}  # Dict[str, List[Label]]
+        # Stage 2 bus wiring (_plan_bus_rows) removes the labels of the pins
+        # it wires, by (ref, pin number), from the sheet and from here.
+        self._component_labels = component_labels
+        self._pin_labels = {}
 
         # Counter for power symbol references (#PWR01, #PWR02, etc.)
         power_symbol_counter = 1
@@ -2272,6 +2305,7 @@ class SchematicWriter:
                 logger.debug(
                     f"Added hierarchical label for net {net_name} at component {actual_ref}.{pin_identifier}"
                 )
+                self._pin_labels[(actual_ref, str(pin_dict.get("number")))] = label
 
         if self._wiring_routed or self._wiring_links:
             self._add_local_wiring({net.name: net for net in circuit_nets})
@@ -2459,8 +2493,16 @@ class SchematicWriter:
                 plan.append((bus, split))
         return plan
 
-    def _bus_obstacles(self) -> Tuple[List[Rect], Dict[str, Rect]]:
+    def _bus_obstacles(
+        self, exclude_refs: AbstractSet[str] = frozenset()
+    ) -> Tuple[List[Rect], Dict[str, Rect]]:
         """Collision data for group stubs: every box on the sheet so far.
+
+        Args:
+            exclude_refs: References whose symbol box (with margins) and
+                routed group box stay out of the obstacles, for a drawing
+                that is wired to their pins. Their body and pins
+                (``content_rects``) still count.
 
         Returns:
             ``(obstacles, keepout per reference)``. Obstacles are the boxes of
@@ -2501,14 +2543,31 @@ class SchematicWriter:
             )
             prev = keepouts.get(comp.reference)
             keepouts[comp.reference] = prev.union(rect) if prev else rect
-            obstacles.append(rect)
-        obstacles.extend(routed.layout.bbox for routed in self._wiring_routed)
+            if comp.reference not in exclude_refs:
+                obstacles.append(rect)
+        obstacles.extend(
+            routed.layout.bbox
+            for routed in self._wiring_routed
+            if not exclude_refs & set(routed.layout.placed)
+        )
         return obstacles, keepouts
 
     def _member_pin_positions(
-        self, refs: Set[str], members: Sequence[str]
+        self, refs: AbstractSet[str], members: Sequence[str]
     ) -> List[Tuple[float, float, Tuple[int, int]]]:
         """``(x, y, outward)`` of every pin of ``refs`` on a net in ``members``."""
+        return [
+            (x, y, out) for _, _, _, x, y, out in self._bus_member_pins(refs, members)
+        ]
+
+    def _bus_member_pins(
+        self, refs: AbstractSet[str], members: Sequence[str]
+    ) -> List[Tuple[str, str, str, float, float, Tuple[int, int]]]:
+        """Every pin of ``refs`` on a net in ``members``.
+
+        Returns:
+            ``(ref, pin number, net, x, y, outward)`` per pin, in net order.
+        """
         nets = (
             self.circuit.nets.values()
             if isinstance(self.circuit.nets, dict)
@@ -2539,11 +2598,23 @@ class SchematicWriter:
                 x, y = pin_position(
                     comp.position.x, comp.position.y, comp.rotation, pin
                 )
-                out.append((x, y, pin_outward(comp.rotation, pin)))
+                out.append(
+                    (
+                        ref,
+                        str(pin.get("number")),
+                        net.name,
+                        x,
+                        y,
+                        pin_outward(comp.rotation, pin),
+                    )
+                )
         return out
 
     def _add_group_bus_stubs(
-        self, plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]]
+        self,
+        plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]],
+        skip: AbstractSet[Tuple[str, FrozenSet[str]]] = frozenset(),
+        extra_obstacles: Sequence[Rect] = (),
     ) -> None:
         """Draw a bus stub beside every group that uses a bus (goal 4).
 
@@ -2554,16 +2625,22 @@ class SchematicWriter:
 
         Args:
             plan: Result of :meth:`_bus_group_plan`.
+            skip: ``(bus label, group refs)`` of groups already wired at a
+                pin row (stage 2); they get no stub.
+            extra_obstacles: Boxes of drawings not yet written to the sheet.
         """
         if not plan:
             return
         obstacles, keepouts = self._bus_obstacles()
+        obstacles.extend(extra_obstacles)
         group_boxes = {
             frozenset(routed.layout.placed): routed.layout.bbox
             for routed in self._wiring_routed
         }
         for bus, split in plan:
             for refs, members in split:
+                if (bus.label, frozenset(refs)) in skip:
+                    continue
                 boxes = [keepouts[r] for r in sorted(refs) if r in keepouts]
                 if frozenset(refs) in group_boxes:
                     boxes.append(group_boxes[frozenset(refs)])
@@ -2617,12 +2694,57 @@ class SchematicWriter:
         group stubs here: then it is drawn bare, so no member gets its entry
         twice. With ``bus_drawing.ENABLED`` False the free-floating
         hierarchical labels of earlier versions are written instead.
+
+        Stage 2 (``draw_wires=True``, :meth:`_plan_bus_rows`): a group
+        whose member pins form a row, and the bus hub of a bus crossing a
+        sheet boundary, are wired straight to their pins instead; their
+        members get no entry at the boundary stubs, and each boundary stub
+        of the bus is routed to the hub's row where a clean path exists.
         """
         if not bus_drawing.ENABLED:
             self._add_bus_hierarchical_labels()
             return
         plan = self._bus_group_plan()
-        self._add_group_bus_stubs(plan)
+        rows: List[Tuple[str, FrozenSet[str], BusDrawing]] = []
+        hub_rows: Dict[str, BusDrawing] = {}
+        if self.draw_wires:
+            rows, hub_rows = self._plan_bus_rows(plan)
+        row_members: Dict[str, Set[str]] = {}
+        for label, _, drawing in rows:
+            row_members.setdefault(label, set()).update(
+                lab.text for lab in drawing.member_labels
+            )
+        pending = [drawing for _, _, drawing in rows]
+        self._add_deferred_parent_stubs(row_members, hub_rows, pending)
+        self._add_group_bus_stubs(
+            plan,
+            skip={(label, refs) for label, refs, _ in rows},
+            extra_obstacles=[r for d in pending for r in bus_drawing.drawing_rects(d)],
+        )
+        self._add_child_bus_stubs(plan, row_members, hub_rows, pending)
+        for label, refs, drawing in rows:
+            self._write_bus_drawing(drawing, hierarchical=False)
+            logger.info(
+                f"Wired bus {label} straight to the pins of {sorted(refs)}: "
+                f"{len(drawing.entries)} entries"
+            )
+
+    def _add_child_bus_stubs(
+        self,
+        plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]],
+        row_members: Dict[str, Set[str]],
+        hub_rows: Dict[str, BusDrawing],
+        pending: Sequence[BusDrawing],
+    ) -> None:
+        """Draw the stub carrying each bus this sheet shares with its parent.
+
+        Args:
+            plan: Result of :meth:`_bus_group_plan`.
+            row_members: Bus label -> members wired at a pin row (no entry
+                at the stub for those).
+            hub_rows: Bus label -> the hub's row drawing to route the stub to.
+            pending: Row drawings not yet written to the sheet.
+        """
         grouped = {bus.label for bus, _ in plan}
         buses = buses_shared_with_parent(self.circuit, self.all_subcircuits)
         if not buses:
@@ -2641,6 +2763,8 @@ class SchematicWriter:
         content = _compute_content_bounds(
             self.schematic, getattr(self, "_power_symbols_to_fix", None) or []
         )
+        for drawing in pending:
+            content = content.union(drawing.bbox()) if content else drawing.bbox()
         right_x = (content.x1 if content else 50.8) - 5.08
         top_y = content.y1 if content else 25.4
         for ref in buses:
@@ -2650,17 +2774,392 @@ class SchematicWriter:
                 if getattr(net, "bus", None) is not None
                 and net.bus.name == ref.name
                 and net.name in crossing
+                and net.name not in row_members.get(ref.label, ())
             ]
             members = (
                 [] if ref.label in grouped else members_with_pins(ref, names, pinned)
             )
             drawing, extent = stub_left_of(right_x, top_y, ref.label, members)
+            route = self._route_to_hub(drawing, hub_rows.get(ref.label), pending)
             self._write_bus_drawing(drawing, hierarchical=True)
+            self._write_bus_segments(route)
             top_y = extent.y2 + 2.54
             logger.info(
                 f"Drew bus stub {ref.label} with {len(members)} entries at "
                 f"({drawing.anchor[0]}, {drawing.anchor[1]})"
             )
+
+    def _add_deferred_parent_stubs(
+        self,
+        row_members: Dict[str, Set[str]],
+        hub_rows: Dict[str, BusDrawing],
+        pending: Sequence[BusDrawing],
+    ) -> None:
+        """Draw the sheet-pin stubs :meth:`_add_subcircuit_sheets` held back.
+
+        Members wired at a pin row get no entry here; each stub is routed to
+        its bus hub's row where a clean path exists.
+
+        Args:
+            row_members: Bus label -> members wired at a pin row.
+            hub_rows: Bus label -> the hub's row drawing.
+            pending: Row drawings not yet written to the sheet.
+        """
+        deferred, self._deferred_parent_stubs = self._deferred_parent_stubs, []
+        extra = [r for d in pending for r in bus_drawing.drawing_rects(d)]
+        for stub_pins, join_rects in deferred:
+            pins = [
+                (
+                    x,
+                    y,
+                    label,
+                    [m for m in members if m not in row_members.get(label, ())],
+                )
+                for x, y, label, members in stub_pins
+            ]
+            drawings = boundary_stubs(pins, [*join_rects, *extra])
+            for i, drawing in enumerate(drawings):
+                others = [*pending, *drawings[:i], *drawings[i + 1 :]]
+                route = self._route_to_hub(
+                    drawing, hub_rows.get(drawing.bus_label.text), others
+                )
+                self._write_bus_drawing(drawing, hierarchical=False)
+                self._write_bus_segments(route)
+                logger.info(
+                    f"Drew bus stub {drawing.bus_label.text} at sheet pin "
+                    f"({drawing.anchor[0]}, {drawing.anchor[1]}) with "
+                    f"{len(drawing.entries)} entries"
+                )
+
+    def _write_bus_segments(self, segments: Optional[Sequence[Seg]]) -> None:
+        """Write two-point ``(bus ...)`` segments to the sheet's ``_data``."""
+        wires = self.schematic._data.setdefault("wires", [])
+        for x1, y1, x2, y2 in segments or ():
+            wires.append(
+                {
+                    "uuid": str(uuid_module.uuid4()),
+                    "points": [{"x": x1, "y": y1}, {"x": x2, "y": y2}],
+                    "wire_type": "bus",
+                }
+            )
+
+    def _sheet_bus_members(self) -> Dict[str, Tuple[BusRef, List[str]]]:
+        """Bus label -> (bus, member nets with a component pin here, bus order)."""
+        nets = (
+            self.circuit.nets.values()
+            if isinstance(self.circuit.nets, dict)
+            else self.circuit.nets
+        )
+        buses: Dict[str, Tuple[BusRef, List[str]]] = {}
+        for net in nets:
+            bus = getattr(net, "bus", None)
+            if bus is None:
+                continue
+            if any(
+                self.component_manager.find_component(ref) is not None
+                for ref, _ in getattr(net, "connections", None) or []
+            ):
+                buses.setdefault(bus.label, (bus, []))[1].append(net.name)
+        return {
+            label: (bus, members_with_pins(bus, names, set(names)))
+            for label, (bus, names) in buses.items()
+        }
+
+    def _plan_bus_rows(
+        self, plan: List[Tuple[BusRef, List[Tuple[Set[str], List[str]]]]]
+    ) -> Tuple[List[Tuple[str, FrozenSet[str], BusDrawing]], Dict[str, BusDrawing]]:
+        """Stage 2: pick the groups wired straight to their member pin rows.
+
+        Candidates are every group of a bus with group stubs (goal 4) and,
+        for a bus that only crosses a sheet boundary here, its bus hub
+        (goal 3). A candidate is wired when its member pins pass
+        :func:`bus_drawing.pin_row`, every one of them carries a pin-level
+        label (so none is wired already), and the drawing touches nothing
+        (:meth:`_row_fits`). Its pin labels are removed from the sheet;
+        a candidate that does not fit keeps them and its stage 1 stub.
+
+        Returns:
+            ``(rows, hub rows)``: ``(bus label, group refs, drawing)`` per
+            wired group, not yet written; and bus label -> the drawing of
+            the group holding the bus hub, where that group is wired.
+        """
+        split_of = {bus.label: split for bus, split in plan}
+        boundary = {
+            ref.label
+            for ref in buses_shared_with_parent(self.circuit, self.all_subcircuits)
+        }
+        boundary.update(
+            label
+            for stub_pins, _ in self._deferred_parent_stubs
+            for _, _, label, _ in stub_pins
+        )
+        rows: List[Tuple[str, FrozenSet[str], BusDrawing]] = []
+        hub_rows: Dict[str, BusDrawing] = {}
+        multi_unit = set(self._wiring_excluded)
+        for label, (bus, members) in sorted(self._sheet_bus_members().items()):
+            if label not in split_of and label not in boundary:
+                continue
+            all_pins = self._bus_member_pins(
+                {comp.reference for comp in self.schematic.components}, members
+            )
+            member_pins: Dict[str, List[Tuple[str, str]]] = {}
+            for ref, number, net, _, _, _ in all_pins:
+                member_pins.setdefault(ref, []).append((net, number))
+            groups = split_of.get(label) or [(set(member_pins), members)]
+            hub = bus_drawing.bus_hub(groups, member_pins, multi_unit)
+            if label in split_of:
+                candidates = [
+                    (frozenset(refs), used)
+                    for refs, used in groups
+                    if not set(refs) & multi_unit
+                ]
+            elif hub is not None:
+                candidates = [(frozenset({hub}), members)]
+            else:
+                candidates = []
+            for refs, used in candidates:
+                drawing = self._try_bus_row(label, refs, used, [d for _, _, d in rows])
+                if drawing is None:
+                    continue
+                rows.append((label, refs, drawing))
+                if hub in refs:
+                    hub_rows[label] = drawing
+        return rows, hub_rows
+
+    def _try_bus_row(
+        self,
+        label: str,
+        refs: FrozenSet[str],
+        members: Sequence[str],
+        pending: Sequence[BusDrawing],
+    ) -> Optional[BusDrawing]:
+        """Wire ``refs``' member pins of bus ``label`` at their row, if possible.
+
+        On success the pins' pin-level labels are removed from the sheet
+        (the member labels sit on the new wires instead).
+
+        Returns:
+            The row drawing (not yet written), or None.
+        """
+        pins = self._bus_member_pins(refs, members)
+        keys = [(ref, number) for ref, number, _, _, _, _ in pins]
+        if not pins or any(key not in self._pin_labels for key in keys):
+            logger.debug(
+                f"Bus {label} at {sorted(refs)}: a member pin has no pin label "
+                f"(wired or power); keeping its stage 1 stub"
+            )
+            return None
+        row = [(net, x, y, out) for _, _, net, x, y, out in pins]
+        if not bus_drawing.pin_row(row):
+            logger.debug(
+                f"Bus {label} at {sorted(refs)}: member pins form no row; "
+                f"keeping its stage 1 stub"
+            )
+            return None
+        offset = bus_drawing.row_offset([net for net, _, _, _ in row])
+        removed = self._take_pin_labels(keys)
+        # Lead away from the row first; beside a close neighbour, along it.
+        for along in (False, True):
+            drawing = bus_drawing.row_wiring(row, label, offset, along=along)
+            if self._row_fits(drawing, label, refs, pending):
+                return drawing
+        self._restore_pin_labels(removed)
+        logger.info(
+            f"Bus {label} at {sorted(refs)}: row wiring collides; "
+            f"keeping its stage 1 stub"
+        )
+        return None
+
+    def _take_pin_labels(
+        self, keys: Sequence[Tuple[str, str]]
+    ) -> List[Tuple[Tuple[str, str], Label, str, dict]]:
+        """Remove the pin-level labels at ``keys`` from the sheet.
+
+        Returns:
+            What :meth:`_restore_pin_labels` needs to put them back.
+        """
+        data = self.schematic._data
+        removed = []
+        for key in keys:
+            label = self._pin_labels.pop(key)
+            for kind in ("labels", "hierarchical_labels"):
+                entries = data.get(kind, [])
+                for i, entry in enumerate(entries):
+                    if entry.get("uuid") == label.uuid:
+                        removed.append((key, label, kind, entries.pop(i)))
+                        break
+                else:
+                    continue
+                break
+            owned = self._component_labels.get(key[0], [])
+            if label in owned:
+                owned.remove(label)
+        return removed
+
+    def _restore_pin_labels(
+        self, removed: Sequence[Tuple[Tuple[str, str], Label, str, dict]]
+    ) -> None:
+        """Put back labels taken by :meth:`_take_pin_labels`."""
+        data = self.schematic._data
+        for key, label, kind, entry in removed:
+            data.setdefault(kind, []).append(entry)
+            self._pin_labels[key] = label
+            self._component_labels.setdefault(key[0], []).append(label)
+
+    def _bus_router(
+        self,
+        own: Sequence[Tuple[Seg, str]] = (),
+        keepouts: Sequence[Rect] = (),
+    ) -> Router:
+        """A sheet-wide :class:`Router` holding everything drawn so far.
+
+        Bodies and pins come from every single-unit component with pin data;
+        labels and sheet pins are foreign points; each drawn wire or bus is
+        a segment of a net of its own (so any contact with it is foreign)
+        unless it is listed in ``own``.
+
+        Args:
+            own: ``(segment, net)`` of segments not on the sheet yet, or to
+                be given that net (matched by end points).
+            keepouts: Boxes no new segment may enter.
+        """
+        placed = {
+            comp.reference: Placed(
+                comp.reference, comp.position.x, comp.position.y, comp.rotation
+            )
+            for comp in self.schematic.components
+            if comp.reference in self._wiring_lib
+            and comp.reference not in self._wiring_excluded
+        }
+        data = self.schematic._data
+        points: List[Tuple[Tuple[float, float], Optional[str]]] = []
+        for kind in ("labels", "hierarchical_labels", "global_labels"):
+            for entry in data.get(kind, []):
+                pos = entry.get("position") or {}
+                points.append(
+                    (
+                        (float(pos.get("x", 0.0)), float(pos.get("y", 0.0))),
+                        entry.get("text"),
+                    )
+                )
+        for sheet in data.get("sheets", []):
+            for pin in sheet.get("pins", []):
+                pos = pin.get("position") or {}
+                points.append(
+                    (
+                        (float(pos.get("x", 0.0)), float(pos.get("y", 0.0))),
+                        pin.get("name"),
+                    )
+                )
+        router = Router(
+            placed,
+            self._wiring_lib,
+            self._wiring_nets,
+            Rect(-1.0e5, -1.0e5, 1.0e5, 1.0e5),
+            keepouts={f"k{i}": rect for i, rect in enumerate(keepouts)},
+            extra_points=points,
+        )
+
+        def key(seg: Seg) -> Tuple[float, ...]:
+            a, b = (round(seg[0], 2), round(seg[1], 2)), (
+                round(seg[2], 2),
+                round(seg[3], 2),
+            )
+            return (*min(a, b), *max(a, b))
+
+        own_net = {key(seg): net for seg, net in own}
+        for wire in data.get("wires", []):
+            pts = [(float(p["x"]), float(p["y"])) for p in wire.get("points", [])]
+            for p, q in zip(pts, pts[1:]):
+                seg = (*p, *q)
+                net = own_net.pop(key(seg), f"~{wire.get('uuid')}")
+                router.segments.append(Segment(*seg, net))
+        for seg, net in own:
+            if key(seg) in own_net:
+                router.segments.append(Segment(*seg, net))
+        return router
+
+    def _row_fits(
+        self,
+        drawing: BusDrawing,
+        label: str,
+        refs: FrozenSet[str],
+        pending: Sequence[BusDrawing],
+    ) -> bool:
+        """True if a row drawing for ``refs`` touches nothing on the sheet.
+
+        Its bus line, entries and labels must clear every box on the sheet
+        (except ``refs``' own label margins and group box, which it
+        replaces) and every pending drawing; its bus segments and member
+        wires must pass :func:`bus_drawing.segment_clear` (no symbol body,
+        foreign pin or label point, and no touching or crossing another
+        net's wire).
+        """
+        obstacles, _ = self._bus_obstacles(exclude_refs=refs)
+        obstacles.extend(r for d in pending for r in bus_drawing.drawing_rects(d))
+        rects = bus_drawing.drawing_rects(drawing, with_member_wires=False)
+        if any(r.intersects(o) for r in rects for o in obstacles):
+            logger.debug(f"Bus {label} row at {sorted(refs)} overlaps a sheet element")
+            return False
+        router = self._bus_router(own=_drawing_segments(pending))
+        bus_net = _bus_net(label)
+        for seg in drawing.bus_segments:
+            if not bus_drawing.segment_clear(router, seg, bus_net):
+                logger.debug(f"Bus {label} row at {sorted(refs)}: bus {seg} blocked")
+                return False
+        for wire, lab in zip(drawing.member_wires, drawing.member_labels):
+            if not bus_drawing.segment_clear(router, wire, lab.text):
+                logger.debug(f"Bus {label} row at {sorted(refs)}: wire {wire} blocked")
+                return False
+        return True
+
+    def _route_to_hub(
+        self,
+        source: BusDrawing,
+        target: Optional[BusDrawing],
+        others: Sequence[BusDrawing],
+    ) -> Optional[List[Seg]]:
+        """A bus path from a boundary stub's end to the hub row's lead end.
+
+        Neither drawing is on the sheet yet; ``others`` are further drawings
+        not on it yet. The path may not enter any box on the sheet or of
+        ``others``, nor the entries, member wires and labels of ``source``
+        and ``target``, and passes :func:`bus_drawing.segment_clear`.
+
+        Returns:
+            The path's segments, or None (the drawings then stay joined by
+            their shared bus label only).
+        """
+        if target is None:
+            return None
+        others = [d for d in others if d is not target and d is not source]
+        label = source.bus_label.text
+        net = _bus_net(label)
+        obstacles, _ = self._bus_obstacles()
+        obstacles.extend(r for d in others for r in bus_drawing.drawing_rects(d))
+        # Their entries, wires and label texts block too; their bus segments
+        # are on the router as the bus's own net (joined only at the ends).
+        # A bus label's text ends at the lead's free end, so a path arriving
+        # there does not enter it.
+        for d in (source, target):
+            obstacles.extend(
+                bus_drawing.drawing_rects(dataclasses.replace(d, bus_segments=()))
+            )
+        own = [
+            *_drawing_segments(others),
+            *_drawing_segments((source, target)),
+        ]
+        router = self._bus_router(own=own, keepouts=obstacles)
+        start = source.bus_segments[-1][2:]
+        route = bus_drawing.route_bus(router, start, target.anchor, net)
+        if route is None:
+            logger.info(
+                f"No clean bus path from the {label} stub at {source.anchor} to "
+                f"its hub row; both keep the {label} label"
+            )
+        else:
+            logger.info(f"Routed bus {label} to its hub row in {len(route)} segments")
+        return route
 
     def _write_wiring_result(
         self, wiring: WiringResult, nets_by_name: Dict[str, object]
@@ -2914,6 +3413,11 @@ class SchematicWriter:
                             }
                         )
 
+            if self.draw_wires and stub_pins:
+                # Stage 2 drops the members wired at a pin row from these
+                # stubs and routes them, so they are drawn in _add_bus_drawings.
+                self._deferred_parent_stubs.append((stub_pins, join_label_rects))
+                stub_pins = []
             for drawing in boundary_stubs(stub_pins, join_label_rects):
                 self._write_bus_drawing(drawing, hierarchical=False)
                 logger.info(

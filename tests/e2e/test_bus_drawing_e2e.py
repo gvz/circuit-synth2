@@ -439,6 +439,163 @@ def test_single_group_bus_gets_no_stub(tmp_path: Path, monkeypatch) -> None:
     assert nets == base_nets
 
 
+def _connector_pins(sch: str) -> set:
+    """Pin points of every placed ``Conn_01x04`` (rotation 0: pins on the left)."""
+    points = set()
+    for m in re.finditer(
+        rf'\(lib_id "Connector_Generic:Conn_01x04"\)\s*\(at {_NUM} {_NUM} {_NUM}\)', sch
+    ):
+        x, y, rot = (float(v) for v in m.groups())
+        assert rot == 0, "helper assumes unrotated connectors"
+        for k in range(4):
+            points.add((round(x - 5.08, 2), round(y - 2.54 + 2.54 * k, 2)))
+    return points
+
+
+def _wire_segments(sch: str) -> list:
+    """All ``(x1, y1, x2, y2)`` of ``(wire (pts ...))`` in ``sch``."""
+    segs = []
+    for m in re.finditer(r"\(wire\s+\(pts((?:\s*\(xy [^)]*\))+)", sch):
+        pts = [
+            (round(float(a), 2), round(float(b), 2))
+            for a, b in re.findall(rf"\(xy {_NUM} {_NUM}\)", m.group(1))
+        ]
+        segs.extend((*p, *q) for p, q in zip(pts, pts[1:]))
+    return segs
+
+
+def _wires_ending_at(sch: str, points: set) -> int:
+    """Number of wire segments with an end point in ``points``."""
+    return sum(1 for s in _wire_segments(sch) if s[:2] in points or s[2:] in points)
+
+
+def _label_points(sch: str, pattern: str) -> set:
+    """Anchors of local labels whose text matches ``pattern``."""
+    return {
+        (round(float(m.group(1)), 2), round(float(m.group(2)), 2))
+        for m in re.finditer(rf'\(label "{pattern}"\s+\(at {_NUM} {_NUM}', sch, re.S)
+    }
+
+
+def _bus_net_of(sch: str, start: tuple) -> list:
+    """Bus segments connected (end to end or end on segment) to ``start``."""
+    segs = _bus_segments(sch)
+    reached = [start]
+    net: list = []
+    changed = True
+    while changed:
+        changed = False
+        for s in segs:
+            if s in net:
+                continue
+            ends = [s[:2], s[2:]]
+            touch = any(_on_seg_pt(p, s) for p in reached) or any(
+                _on_seg_pt(e, t) for e in ends for t in net
+            )
+            if touch:
+                net.append(s)
+                reached.extend(ends)
+                changed = True
+    return net
+
+
+def _on_seg_pt(p: tuple, s: tuple) -> bool:
+    x, y = p
+    x1, y1, x2, y2 = s
+    return (
+        min(x1, x2) - 1e-6 <= x <= max(x1, x2) + 1e-6
+        and min(y1, y2) - 1e-6 <= y <= max(y1, y2) + 1e-6
+    )
+
+
+def _entry_starts(sch: str) -> list:
+    """``(x, y)`` bus-side points of every ``(bus_entry (at x y) ...)``."""
+    return [
+        (round(float(a), 2), round(float(b), 2))
+        for a, b in re.findall(rf"\(bus_entry\s+\(at {_NUM} {_NUM}\)", sch)
+    ]
+
+
+def _child_connector() -> Callable:
+    """Parent Bus("D", 4) on 4 resistors; the child holds one Conn_01x04."""
+
+    @circuit(name="child")
+    def child(data):
+        j = Component(ref="J", **CONN4)
+        for i, n in enumerate(data):
+            j[i + 1] += n
+
+    @circuit(name="top")
+    def top():
+        data = Bus("D", 4)
+        gnd = Net("GND_T")
+        for n in data:
+            r = Component(ref="R", value="10k", **R)
+            r[1] += n
+            r[2] += gnd
+        child(data)
+
+    return top
+
+
+def test_hub_pins_wired_in_child(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _child_connector, "hub", draw_wires=True)
+
+    sch = (drawn / "child.kicad_sch").read_text()
+    pins = _connector_pins(sch)
+    assert len(pins) == 4
+    assert _wires_ending_at(sch, pins) == 4
+    assert not (_label_points(sch, r"D\d") & pins), "pin-level member label left"
+    assert _count(sch, "bus_entry") == 4
+
+    # The entries reach the hierarchical label either over bus segments or
+    # through a second D[0..3] label on the entries' bus.
+    m = re.search(
+        rf'\(hierarchical_label "D\[0\.\.3\]".*?\(at {_NUM} {_NUM}', sch, re.S
+    )
+    assert m, "child has no D[0..3] hierarchical label"
+    hier = (round(float(m.group(1)), 2), round(float(m.group(2)), 2))
+    from_hier = _bus_net_of(sch, hier)
+    routed = all(any(_on_seg_pt(e, s) for s in from_hier) for e in _entry_starts(sch))
+    if not routed:
+        entry_bus = _bus_net_of(sch, _entry_starts(sch)[0])
+        labels = _label_points(sch, r"D\[0\.\.3\]")
+        assert any(_on_seg_pt(p, s) for p in labels for s in entry_bus)
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def test_single_sheet_rows_wired(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _two_connectors, "rows", draw_wires=True)
+
+    sch = (drawn / "top.kicad_sch").read_text()
+    pins = _connector_pins(sch)
+    assert len(pins) == 8
+    assert _wires_ending_at(sch, pins) == 8
+    assert not (_label_points(sch, r"A\d") & pins), "pin-level member label left"
+    assert sch.count('(label "A[0..3]"') == 2
+    assert _count(sch, "bus_entry") == 8
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def test_stage2_off_without_draw_wires(tmp_path: Path, monkeypatch) -> None:
+    drawn = _generate(tmp_path, monkeypatch, _two_connectors, "nw", enabled=True)
+
+    sch = (drawn / "top.kicad_sch").read_text()
+    pins = _connector_pins(sch)
+    assert len(pins) == 8
+    assert _wires_ending_at(sch, pins) == 0
+    assert _label_points(sch, r"A\d") >= pins  # stage 1: labels at the pins
+    assert _count(sch, "bus_entry") == 8
+
+
 def test_group_stubs_with_draw_wires(tmp_path: Path, monkeypatch) -> None:
     base, drawn = _both(tmp_path, monkeypatch, _two_connectors, "jjw", draw_wires=True)
 

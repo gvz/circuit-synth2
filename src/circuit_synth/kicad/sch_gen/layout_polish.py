@@ -902,6 +902,14 @@ def _polish_colliding_labels(
         for w in data.get("wires", [])
         if w.get("wire_type") == "bus" and len(w.get("points", [])) >= 2
     ]
+    entry_ends = [
+        (
+            float(e["position"]["x"]) + float(e["size"]["x"]),
+            float(e["position"]["y"]) + float(e["size"]["y"]),
+        )
+        for e in data.get("bus_entries", [])
+        if e.get("position") and e.get("size")
+    ]
 
     for idx, (lb, is_h) in enumerate(entries):
         pos = lb.get("position", {})
@@ -914,6 +922,10 @@ def _polish_colliding_labels(
         # Bus labels (bus_drawing) sit on their bus with the text over it on
         # purpose; the wire-overlap cost would otherwise rotate them off it.
         if any(_point_to_segment_dist(lx, ly, *seg) < 0.05 for seg in bus_segs):
+            continue
+        # Likewise member labels anchored at a bus entry's wire end (stage 2
+        # row wiring): their text lies over their own wire toward the pin.
+        if any(_pt_near(lx, ly, ex, ey) for ex, ey in entry_ends):
             continue
         orig_rot = float(lb.get("rotation", 0.0)) % 360.0
         is_pin = any(_pt_near(lx, ly, px, py) for px, py in pin_points)

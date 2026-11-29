@@ -291,3 +291,165 @@ def test_stub_beside_stays_level_with_group():
     ys = [lab.y for lab in d.member_labels]
     assert min(ys) <= keepout.y2 + 2 * 2.54 and max(ys) >= keepout.y1 - 2 * 2.54
     assert d.bbox().x2 >= keepout.x1 - 5 * 2.54
+
+
+def _pin_row(n=4, x=50.8, y0=25.4, step=2.54, out=(1, 0)):
+    """``n`` member pins ``(net, x, y, outward)`` on a vertical line."""
+    return [(f"D{i}", x, round(y0 + i * step, 4), out) for i in range(n)]
+
+
+def test_pin_row_true_and_false():
+    assert bus_drawing.pin_row(_pin_row())
+    pins = _pin_row()
+    net, x, y, _ = pins[2]
+    pins[2] = (net, x, y, (0, -1))
+    assert not bus_drawing.pin_row(pins)
+    assert not bus_drawing.pin_row(_pin_row(step=5.08))
+
+
+def test_pin_row_other_cases():
+    assert not bus_drawing.pin_row([])
+    assert not bus_drawing.pin_row(_pin_row(n=1))  # a lone pin is no row
+    assert bus_drawing.pin_row(_pin_row(n=2))
+    pins = _pin_row()
+    net, x, y, out = pins[1]
+    pins[1] = (net, x + 2.54, y, out)  # off the line
+    assert not bus_drawing.pin_row(pins)
+    # Horizontal row of up-facing pins, given out of order.
+    row = [(f"D{i}", 30.48 + 2.54 * i, 20.32, (0, -1)) for i in (2, 0, 3, 1)]
+    assert bus_drawing.pin_row(row)
+
+
+def test_bus_hub_tie_and_multi_unit():
+    groups = [({"U2"}, D4), ({"U1"}, D4)]
+    member_pins = {
+        "U2": [(m, str(i + 1)) for i, m in enumerate(D4)],
+        "U1": [(m, str(i + 1)) for i, m in enumerate(D4)],
+    }
+    assert bus_drawing.bus_hub(groups, member_pins, set()) == "U1"
+    assert bus_drawing.bus_hub(groups, member_pins, {"U1"}) == "U2"
+
+
+def test_bus_hub_most_pins_and_natural_order():
+    groups = [({"U10", "U9", "R1"}, D4)]
+    member_pins = {
+        "U10": [(m, str(i)) for i, m in enumerate(D4)],
+        "U9": [(m, str(i)) for i, m in enumerate(D4)],
+        "R1": [("D0", "1")],
+    }
+    assert bus_drawing.bus_hub(groups, member_pins, set()) == "U9"
+    assert bus_drawing.bus_hub(groups, member_pins, {"U9", "U10"}) == "R1"
+    assert bus_drawing.bus_hub(groups, member_pins, {"U9", "U10", "R1"}) is None
+
+
+@pytest.mark.parametrize("along", [False, True])
+@pytest.mark.parametrize("out", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_row_wiring_connects_each_pin(out, along):
+    if out[0]:
+        pins = _pin_row(out=out)
+    else:
+        pins = [(f"D{i}", round(50.8 + 2.54 * i, 4), 25.4, out) for i in range(4)]
+    d = bus_drawing.row_wiring(pins, "D[0..3]", offset=7.62, along=along)
+    lead = d.bus_segments[0]
+    lead_dir = (
+        (lead[0] - lead[2]) / (abs(lead[0] - lead[2]) or 1),
+        (lead[1] - lead[3]) / (abs(lead[1] - lead[3]) or 1),
+    )
+    if along:  # the lead continues the bus line
+        assert lead_dir[0] * out[0] + lead_dir[1] * out[1] == 0
+    else:  # the lead leaves the row
+        assert lead_dir == out
+    # The bus label's text lies over the lead, clear of the entries.
+    text = _label_text_rect(d.bus_label)
+    entry_boxes = [
+        (min(ax, ax + sx), min(ay, ay + sy), max(ax, ax + sx), max(ay, ay + sy))
+        for ax, ay, sx, sy in d.entries
+    ]
+    assert not any(
+        text.x1 < b[2] and b[0] < text.x2 and text.y1 < b[3] and b[1] < text.y2
+        for b in entry_boxes
+    )
+    assert len(d.entries) == len(d.member_wires) == len(d.member_labels) == 4
+
+    def same(p, q):
+        return abs(p[0] - q[0]) < 1e-6 and abs(p[1] - q[1]) < 1e-6
+
+    by_net = {lab.text: (lab, w) for lab, w in zip(d.member_labels, d.member_wires)}
+    for net, x, y, _ in pins:
+        lab, wire = by_net[net]
+        assert same(wire[2:], (x, y)), (wire, x, y)  # wire ends at its pin
+        assert _on_seg((lab.x, lab.y), wire)  # label sits on that wire
+        assert not same((lab.x, lab.y), (x, y))  # not a pin-level label
+        # The wire leaves the pin outward, offset - 2.54 long.
+        length = abs(wire[0] - wire[2]) + abs(wire[1] - wire[3])
+        assert length == pytest.approx(7.62 - 2.54)
+        assert (wire[0] - x) * out[0] + (wire[1] - y) * out[1] > 0
+    for (ax, ay, sx, sy), wire in zip(d.entries, d.member_wires):
+        assert abs(sx) == pytest.approx(2.54) and abs(sy) == pytest.approx(2.54)
+        assert any(_on_seg((ax, ay), s) for s in d.bus_segments)
+        assert same((ax + sx, ay + sy), wire[:2])
+    assert _on_seg((d.bus_label.x, d.bus_label.y), d.bus_segments[0])
+    assert d.anchor == d.bus_segments[0][:2]
+    assert all(_on_grid(v) for v in _all_coords(d))
+    # The bus stays clear of the pins: every bus point is offset beyond them.
+    for seg in d.bus_segments:
+        for px, py in (seg[:2], seg[2:]):
+            beyond = (px - pins[0][1]) * out[0] + (py - pins[0][2]) * out[1]
+            assert beyond >= 7.62 - 1e-6
+
+
+def _empty_router(segments=(), keepouts=None):
+    from circuit_synth.kicad.sch_gen.local_wiring.router import Router, Segment
+
+    router = Router({}, {}, [], _rect(-500, -500, 500, 500), keepouts=keepouts)
+    router.segments.extend(Segment(*s, net) for s, net in segments)
+    return router
+
+
+def _path_ok(legs, start, end):
+    assert legs[0][:2] == start and legs[-1][2:] == end
+    for a, b in zip(legs, legs[1:]):
+        assert a[2:] == b[:2]
+    for x1, y1, x2, y2 in legs:
+        assert x1 == x2 or y1 == y2
+
+
+def test_route_bus_straight_and_l():
+    r = _empty_router()
+    legs = bus_drawing.route_bus(r, (0.0, 0.0), (10.16, 0.0), "bus:D")
+    assert legs == [(0.0, 0.0, 10.16, 0.0)]
+    legs = bus_drawing.route_bus(r, (0.0, 0.0), (10.16, 5.08), "bus:D")
+    _path_ok(legs, (0.0, 0.0), (10.16, 5.08))
+    assert len(legs) == 2
+
+
+def test_route_bus_detours_around_own_leads():
+    # Source lead runs left from start; target lead runs right from end, and
+    # end lies left of and below start: both L paths run back over a lead.
+    start, end = (20.32, 0.0), (10.16, 10.16)
+    src = ((0.0, 0.0, 20.32, 0.0), "bus:D")
+    tgt = ((10.16, 10.16, 30.48, 10.16), "bus:D")
+    r = _empty_router([src, tgt])
+    legs = bus_drawing.route_bus(r, start, end, "bus:D")
+    assert legs is not None
+    _path_ok(legs, start, end)
+    assert len(legs) == 3
+
+
+def test_route_bus_refuses_crossing_and_keepouts():
+    wall = ((5.08, -20.32, 5.08, 20.32), "W")  # another net's wire
+    r = _empty_router([wall])
+    assert bus_drawing.route_bus(r, (0.0, 0.0), (10.16, 0.0), "bus:D") is None
+    assert not bus_drawing.segment_clear(r, (0.0, 0.0, 10.16, 0.0), "bus:D")
+    r = _empty_router(keepouts={"k": _rect(4.0, -30.0, 6.0, 30.0)})
+    assert bus_drawing.route_bus(r, (0.0, 0.0), (10.16, 0.0), "bus:D") is None
+    # Crossing its own bus is refused too (KiCad does not join a crossing).
+    r = _empty_router([((5.08, -20.32, 5.08, 20.32), "bus:D")])
+    assert not bus_drawing.segment_clear(r, (0.0, 0.0, 10.16, 0.0), "bus:D")
+
+
+def test_row_offset_fits_longest_label():
+    off = bus_drawing.row_offset(["D0", "LONG_MEMBER_NAME"])
+    text = _label_text_rect(bus_drawing.LabelSpec("LONG_MEMBER_NAME", 0, 0, 0.0))
+    assert off - 2.54 >= text.width
+    assert abs(off / 2.54 - round(off / 2.54)) < 1e-6
