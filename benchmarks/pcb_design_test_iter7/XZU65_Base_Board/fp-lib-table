@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "Connectors") (type "KiCad") (uri "${KIPRJMOD}/../../../../../pcb_design_test/xzu65_base_board/footprints/Connectors.pretty") (options "") (descr ""))
+)

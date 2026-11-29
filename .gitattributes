@@ -1,0 +1,8 @@
+benchmarks/**/*.svg filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.html filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.json filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.net filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.kicad_sch filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.kicad_pro filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.kicad_prl filter=lfs diff=lfs merge=lfs -text
+benchmarks/**/*.kicad_pcb filter=lfs diff=lfs merge=lfs -text
