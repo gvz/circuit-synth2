@@ -750,23 +750,6 @@ def _bus_segments(sch: str) -> list:
     return segs
 
 
-def _labels_on_bus(sch: str, text: str) -> int:
-    """Number of local labels ``text`` whose anchor lies on a bus segment."""
-    segs = _bus_segments(sch)
-    count = 0
-    for m in re.finditer(
-        rf'\(label "{re.escape(text)}"\s+\(at {_NUM} {_NUM}', sch, re.S
-    ):
-        x, y = float(m.group(1)), float(m.group(2))
-        if any(
-            min(x1, x2) - 1e-6 <= x <= max(x1, x2) + 1e-6
-            and min(y1, y2) - 1e-6 <= y <= max(y1, y2) + 1e-6
-            for x1, y1, x2, y2 in segs
-        ):
-            count += 1
-    return count
-
-
 def _two_connectors() -> Callable:
     """One sheet: Bus("A", 4) joins J1 and J2 (Conn_01x04) pin for pin."""
 
@@ -782,8 +765,11 @@ def _two_connectors() -> Callable:
     return top
 
 
-def test_single_sheet_bus_draws_no_bus(tmp_path: Path, monkeypatch) -> None:
-    base, drawn = _both(tmp_path, monkeypatch, _two_connectors, "jj")
+@pytest.mark.parametrize("draw_wires", [False, True])
+def test_single_sheet_bus_draws_no_bus(
+    tmp_path: Path, monkeypatch, draw_wires: bool
+) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _two_connectors, "jj", draw_wires)
 
     sch = (drawn / "top.kicad_sch").read_text()
     assert _count(sch, "bus") == 0
@@ -1113,6 +1099,27 @@ def test_wide_group_bus_uses_alias(tmp_path: Path, monkeypatch) -> None:
     assert nets == base_nets
     assert {f"/{m}" for m in members} <= set(nets)
     assert all(len(nets[f"/{m}"]) == 2 for m in members)
+
+
+def test_wide_group_bus_logs_alias(tmp_path: Path, monkeypatch, caplog) -> None:
+    """Bus logs name a wide group bus by its drawn alias, not its member list."""
+    import logging
+
+    def mdi() -> Callable:
+        return _diff_bus(lambda: DifferentialBus("ETH0_MDI", 4))
+
+    caplog.set_level(logging.INFO, logger="circuit_synth.kicad.sch_gen")
+    _generate(tmp_path, monkeypatch, mdi, "lmdi", True, draw_wires=True)
+
+    members = [f"ETH0_MDI{i}_{s}" for i in range(4) for s in "PN"]
+    full = "{" + " ".join(members) + "}"
+    bus_logs = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name.startswith("circuit_synth.kicad.sch_gen") and "bus" in r.getMessage()
+    ]
+    assert any("{ETH0_MDI}" in m for m in bus_logs), bus_logs
+    assert not [m for m in bus_logs if full in m]
 
 
 CONN8 = dict(

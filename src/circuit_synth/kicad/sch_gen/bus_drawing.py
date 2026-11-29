@@ -648,7 +648,10 @@ def row_wiring(
     ax, ay = snap(cx + lx * (lead + shift)), snap(cy + ly * (lead + shift))
     segments = [(ax, ay, cx, cy), (cx, cy, ex, ey)]
     label = LabelSpec(
-        bus_label, snap(cx + lx * shift), snap(cy + ly * shift), _LABEL_ROTATION[(lx, ly)]
+        bus_label,
+        snap(cx + lx * shift),
+        snap(cy + ly * shift),
+        _LABEL_ROTATION[(lx, ly)],
     )
 
     step_x, step_y = snap((ox + px) * _PITCH), snap((oy + py) * _PITCH)

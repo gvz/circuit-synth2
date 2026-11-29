@@ -709,8 +709,12 @@ def _gap_pins(out):
     """Four member pins facing ``out`` with a skipped pin between D1 and D2."""
     steps = (0, 1, 3, 4)
     if out[0]:
-        return [(f"D{i}", 50.8, round(25.4 + 2.54 * s, 4), out) for i, s in enumerate(steps)]
-    return [(f"D{i}", round(50.8 + 2.54 * s, 4), 25.4, out) for i, s in enumerate(steps)]
+        return [
+            (f"D{i}", 50.8, round(25.4 + 2.54 * s, 4), out) for i, s in enumerate(steps)
+        ]
+    return [
+        (f"D{i}", round(50.8 + 2.54 * s, 4), 25.4, out) for i, s in enumerate(steps)
+    ]
 
 
 @pytest.mark.parametrize("along", [False, True])
@@ -752,7 +756,10 @@ def test_row_wiring_far_end_lead(out, along):
     for ax, ay, sx, sy in far.entries:
         box = (min(ax, ax + sx), min(ay, ay + sy), max(ax, ax + sx), max(ay, ay + sy))
         assert not (
-            text.x1 < box[2] and box[0] < text.x2 and text.y1 < box[3] and box[1] < text.y2
+            text.x1 < box[2]
+            and box[0] < text.x2
+            and text.y1 < box[3]
+            and box[1] < text.y2
         )
     assert all(_on_grid(v) for v in _all_coords(far))
     # A breakout and the hierarchical label still go on the far-end lead.
@@ -769,5 +776,7 @@ def test_row_wiring_far_end_lead(out, along):
 def test_label_at_lead_end_zero_length_lead_keeps_drawing():
     d = bus_drawing.row_wiring(_pin_row(), "D[0..3]", offset=7.62, lead=2.54)
     c = d.bus_segments[0][2:]
-    flat = dataclasses.replace(d, bus_segments=((*c, *c), *d.bus_segments[1:]), anchor=c)
+    flat = dataclasses.replace(
+        d, bus_segments=((*c, *c), *d.bus_segments[1:]), anchor=c
+    )
     assert bus_drawing.label_at_lead_end(flat) == flat

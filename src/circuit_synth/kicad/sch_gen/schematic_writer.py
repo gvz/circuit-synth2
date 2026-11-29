@@ -2551,7 +2551,10 @@ class SchematicWriter:
     def _bus_obstacles(
         self, exclude_refs: AbstractSet[str] = frozenset()
     ) -> Tuple[List[Rect], Dict[str, Rect]]:
-        """Collision data for group stubs: every box on the sheet so far.
+        """Collision data for bus drawings: every box on the sheet so far.
+
+        Used by the sheet-pin stubs, the parent joins and the routes to a
+        hub row. Hub rows themselves use the tighter :meth:`_row_obstacles`.
 
         Args:
             exclude_refs: References whose symbol box (with margins) and
@@ -2713,9 +2716,10 @@ class SchematicWriter:
         instead.
 
         Stage 2 (``draw_wires=True``, :meth:`_plan_bus_rows`): the bus hub
-        of a bus crossing a sheet boundary is wired straight to their pins instead; their
-        members get no entry at the boundary stubs, and each boundary stub
-        of the bus is routed to the hub's row where a clean path exists. On
+        of a bus crossing a sheet boundary is wired straight to its member
+        pins (a hub row); the members on that row get no entry at the
+        boundary stubs, and each boundary stub of the bus is routed to the
+        hub's row where a clean path exists. On
         a child sheet the hub row replaces the stub where it fits
         (:meth:`_try_bus_row`): its lead carries the other members' entries
         and the hierarchical label.
@@ -2752,14 +2756,15 @@ class SchematicWriter:
                 drawing = bus_drawing.label_at_lead_end(drawing)
                 rows[i] = (label, refs, drawing)
                 logger.info(
-                    f"Hub row of bus {label} is joined to no sheet pin; its bus "
-                    f"label moves to the lead end at {drawing.anchor} (label join)"
+                    f"Hub row of bus {self._bus_text(label)} is joined to no "
+                    f"sheet pin; its bus label moves to the lead end at "
+                    f"{drawing.anchor} (label join)"
                 )
         for label, refs, drawing in rows:
             self._write_bus_drawing(drawing, hierarchical=label in hier_rows)
             logger.info(
-                f"Wired bus {label} straight to the pins of {sorted(refs)}: "
-                f"{len(drawing.entries)} entries"
+                f"Wired bus {self._bus_text(label)} straight to the pins of "
+                f"{sorted(refs)}: {len(drawing.entries)} entries"
                 + (", hierarchical label at its lead" if label in hier_rows else "")
             )
 
@@ -2854,8 +2859,9 @@ class SchematicWriter:
                 and ref.label not in through
             ):
                 logger.warning(
-                    f"Bus {ref.label} crosses into the parent but has neither "
-                    f"entries nor a child sheet pin here; drawing a bare stub"
+                    f"Bus {self._bus_text(ref.label)} crosses into the parent but "
+                    f"has neither entries nor a child sheet pin here; drawing a "
+                    f"bare stub"
                 )
             drawing, extent = stub_left_of(
                 right_x, top_y, self._bus_text(ref.label), members
@@ -2865,8 +2871,8 @@ class SchematicWriter:
             self._write_bus_segments(route)
             top_y = extent.y2 + 2.54
             logger.info(
-                f"Drew bus stub {ref.label} with {len(members)} entries at "
-                f"({drawing.anchor[0]}, {drawing.anchor[1]})"
+                f"Drew bus stub {self._bus_text(ref.label)} with {len(members)} "
+                f"entries at ({drawing.anchor[0]}, {drawing.anchor[1]})"
             )
 
     def _add_deferred_parent_stubs(
@@ -3063,7 +3069,7 @@ class SchematicWriter:
             breakout = self._breakout_stub(first, text, members, obstacles)
             if breakout is None:
                 logger.info(
-                    f"No room for the {label} entries at "
+                    f"No room for the {text} entries at "
                     f"({first[0]}, {first[1]}); keeping labelled stubs"
                 )
                 self._write_sheet_pin_stubs(
@@ -3130,22 +3136,24 @@ class SchematicWriter:
                 )
             self._write_bus_segments(segments)
             self._write_junctions(junctions)
+            # The hub row's own bus label names a net it is joined to.
+            with_hub = hub_entry in group and group.index(hub_entry) not in failed
             if keep:
                 self._append_hierarchical_label(hier)
                 logger.info(
-                    f"Hierarchical label {label} joined to the bus at "
+                    f"Hierarchical label {text} joined to the bus at "
                     f"({hier.x}, {hier.y})"
                 )
-            elif not (first_round and hub is not None):
+            elif not with_hub:
                 self._label_longest(text, segments)
-            if hub_entry in group and group.index(hub_entry) not in failed:
+            if with_hub:
                 hub_joined = True
             if not self.draw_wires:
                 obstacles.extend(bus_drawing.segment_rects(segments))
             logger.info(
-                f"Joined bus {label}: {len(group) - 1 - len(failed)} of "
-                f"{len(group) - 1} sheet pins"
-                + (" to the hub row" if first_round and hub is not None else "")
+                f"Joined bus {text}: {len(group) - 1 - len(failed)} of "
+                f"{len(group) - 1} anchors"
+                + (" (one is the hub row)" if with_hub else "")
                 + f" by {len(segments)} bus lines, {len(junctions)} junctions"
             )
             group = [group[i] for i in failed]
@@ -3155,12 +3163,12 @@ class SchematicWriter:
         if breakout is not None:
             self._write_bus_drawing_parts(breakout)
             logger.info(
-                f"Drew {len(breakout.entries)} {label} entries at "
+                f"Drew {len(breakout.entries)} {text} entries at "
                 f"({breakout.anchor[0]}, {breakout.anchor[1]})"
             )
         for pin in stubs:
             logger.info(
-                f"No clean bus line from the {label} sheet pin at "
+                f"No clean bus line from the {text} sheet pin at "
                 f"({pin.x}, {pin.y}); it keeps a labelled stub"
             )
         self._write_sheet_pin_stubs(stubs, stub_members, pending)
@@ -3452,7 +3460,10 @@ class SchematicWriter:
             hub_rows[label] = drawing
             if at_row:
                 hierarchical.add(label)
-            logger.debug(f"Bus {label}: row at {hub} wired; members off it: {rest}")
+            logger.debug(
+                f"Bus {self._bus_text(label)}: row at {hub} wired; "
+                f"members off it: {rest}"
+            )
         return rows, hub_rows, hierarchical
 
     def _try_bus_row(
@@ -3484,6 +3495,7 @@ class SchematicWriter:
             label)``, or None. The drawing is not yet written; the members
             are those of ``members`` with no pin in the row.
         """
+        text = self._bus_text(label)
         pins = self._bus_member_pins(refs, members)
         best = bus_drawing.best_side([(n, x, y, o) for _, _, n, x, y, o in pins])
         side = best[0][3] if best else None
@@ -3491,14 +3503,14 @@ class SchematicWriter:
         keys = [(ref, number) for ref, number, _, _, _, _ in pins]
         if not pins or any(key not in self._pin_labels for key in keys):
             logger.debug(
-                f"Bus {label} at {sorted(refs)}: a member pin has no pin label "
+                f"Bus {text} at {sorted(refs)}: a member pin has no pin label "
                 f"(wired or power); keeping its stage 1 stub"
             )
             return None
         row = [(net, x, y, out) for _, _, net, x, y, out in pins]
         if not bus_drawing.pin_row(row):
             logger.debug(
-                f"Bus {label} at {sorted(refs)}: member pins form no row; "
+                f"Bus {text} at {sorted(refs)}: member pins form no row; "
                 f"keeping its stage 1 stub"
             )
             return None
@@ -3509,7 +3521,6 @@ class SchematicWriter:
         )
         on_row = {net for net, _, _, _ in row}
         rest = [m for m in members if m not in on_row]
-        text = self._bus_text(label)
         removed = self._take_pin_labels(keys)
         if child_bus is not None:
             breakout = self._child_stub_members(child_bus, {label: on_row})
@@ -3522,12 +3533,12 @@ class SchematicWriter:
                 )
                 if self._row_fits(drawing, label, refs, pending, hierarchical=True):
                     logger.info(
-                        f"Bus {label}: hierarchical label at the {sorted(refs)} "
+                        f"Bus {text}: hierarchical label at the {sorted(refs)} "
                         f"row, {len(breakout)} breakout entries on its lead"
                     )
                     return drawing, rest, True
             logger.info(
-                f"Bus {label} at {sorted(refs)}: no room for the hierarchical "
+                f"Bus {text} at {sorted(refs)}: no room for the hierarchical "
                 f"label and breakout at the row; keeping the child stub"
             )
         # Lead away from the row first; beside a close neighbour, along it;
@@ -3542,7 +3553,7 @@ class SchematicWriter:
                 return drawing, rest, False
         self._restore_pin_labels(removed)
         logger.info(
-            f"Bus {label} at {sorted(refs)}: row wiring collides; "
+            f"Bus {text} at {sorted(refs)}: row wiring collides; "
             f"keeping its stage 1 stub"
         )
         return None
@@ -3791,10 +3802,11 @@ class SchematicWriter:
                     drawing, bus_drawing.hierarchical_rotation(drawing)
                 )
             )
+        bus_text = drawing.bus_label.text
         hit = next(((r, o) for r in rects for o in obstacles if r.intersects(o)), None)
         if hit is not None:
             logger.debug(
-                f"Bus {drawing.bus_label.text} row at {sorted(refs)}: {hit[0]} "
+                f"Bus {bus_text} row at {sorted(refs)}: {hit[0]} "
                 f"overlaps a sheet element at {hit[1]}"
             )
             return False
@@ -3803,11 +3815,13 @@ class SchematicWriter:
         bus_net = _bus_net(drawing.bus_label.text)
         for seg in drawing.bus_segments:
             if not bus_drawing.segment_clear(router, seg, bus_net):
-                logger.debug(f"Bus {label} row at {sorted(refs)}: bus {seg} blocked")
+                logger.debug(f"Bus {bus_text} row at {sorted(refs)}: bus {seg} blocked")
                 return False
         for wire, lab in zip(drawing.member_wires, drawing.member_labels):
             if not bus_drawing.segment_clear(router, wire, lab.text):
-                logger.debug(f"Bus {label} row at {sorted(refs)}: wire {wire} blocked")
+                logger.debug(
+                    f"Bus {bus_text} row at {sorted(refs)}: wire {wire} blocked"
+                )
                 return False
         return True
 
@@ -4278,7 +4292,7 @@ class SchematicWriter:
                 )
                 sides[i][label] = (side, sort_y)
                 logger.debug(
-                    f"Bus sheet pin {label} on sheet "
+                    f"Bus sheet pin {self._bus_text(label)} on sheet "
                     f"{plan.child_info['instance_label']}: "
                     f"{'right' if side == 1 else 'left'} edge, "
                     f"{len(partners)} partners"
