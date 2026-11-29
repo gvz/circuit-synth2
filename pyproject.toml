@@ -230,7 +230,7 @@ markers = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 env = [
-    "KICAD_SYMBOL_DIR=tests/test_data/kicad_symbols",
+    "D:KICAD_SYMBOL_DIR=tests/test_data/kicad_symbols",
 ]
 
 [tool.uv.workspace]
