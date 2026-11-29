@@ -72,12 +72,19 @@ def _kicad_check(project_dir: Path, top: str) -> Tuple[int, Dict[str, FrozenSet[
     return violations, nets
 
 
+CONN4 = dict(
+    symbol="Connector_Generic:Conn_01x04",
+    footprint="Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+)
+
+
 def _generate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     make_top: Callable[[], Callable],
     name: str,
     enabled: bool,
+    draw_wires: bool = False,
 ) -> Path:
     """Generate ``make_top()()`` as project ``name`` with stubs on or off."""
     work = tmp_path / ("on" if enabled else "off")
@@ -85,7 +92,10 @@ def _generate(
     monkeypatch.chdir(work)
     monkeypatch.setattr(bus_drawing, "ENABLED", enabled)
     make_top()().generate_kicad_project(
-        project_name=name, generate_pcb=False, update_source_refs=False
+        project_name=name,
+        generate_pcb=False,
+        update_source_refs=False,
+        draw_wires=draw_wires,
     )
     return work / name
 
@@ -95,10 +105,11 @@ def _both(
     monkeypatch: pytest.MonkeyPatch,
     make_top: Callable[[], Callable],
     name: str,
+    draw_wires: bool = False,
 ) -> Tuple[Path, Path]:
     """Generate baseline (stubs off) and drawn (stubs on) projects."""
-    base = _generate(tmp_path, monkeypatch, make_top, name, enabled=False)
-    drawn = _generate(tmp_path, monkeypatch, make_top, name, enabled=True)
+    base = _generate(tmp_path, monkeypatch, make_top, name, False, draw_wires)
+    drawn = _generate(tmp_path, monkeypatch, make_top, name, True, draw_wires)
     return base, drawn
 
 
@@ -335,4 +346,114 @@ def test_pass_through_member_stays_on_the_bus(tmp_path: Path, monkeypatch) -> No
     erc, nets = _kicad_check(drawn, "top")
     base_erc, base_nets = _kicad_check(base, "top")
     assert erc == 0, erc
+    assert nets == base_nets
+
+
+def _bus_segments(sch: str) -> list:
+    """All ``(x1, y1, x2, y2)`` segments of ``(bus (pts ...))`` in ``sch``."""
+    segs = []
+    for m in re.finditer(r"\(bus\s+\(pts((?:\s*\(xy [^)]*\))+)", sch):
+        pts = [
+            (float(a), float(b))
+            for a, b in re.findall(rf"\(xy {_NUM} {_NUM}\)", m.group(1))
+        ]
+        segs.extend((*p, *q) for p, q in zip(pts, pts[1:]))
+    return segs
+
+
+def _labels_on_bus(sch: str, text: str) -> int:
+    """Number of local labels ``text`` whose anchor lies on a bus segment."""
+    segs = _bus_segments(sch)
+    count = 0
+    for m in re.finditer(
+        rf'\(label "{re.escape(text)}"\s+\(at {_NUM} {_NUM}', sch, re.S
+    ):
+        x, y = float(m.group(1)), float(m.group(2))
+        if any(
+            min(x1, x2) - 1e-6 <= x <= max(x1, x2) + 1e-6
+            and min(y1, y2) - 1e-6 <= y <= max(y1, y2) + 1e-6
+            for x1, y1, x2, y2 in segs
+        ):
+            count += 1
+    return count
+
+
+def _two_connectors() -> Callable:
+    """One sheet: Bus("A", 4) joins J1 and J2 (Conn_01x04) pin for pin."""
+
+    @circuit(name="top")
+    def top():
+        data = Bus("A", 4)
+        j1 = Component(ref="J1", **CONN4)
+        j2 = Component(ref="J2", **CONN4)
+        for i, n in enumerate(data):
+            j1[i + 1] += n
+            j2[i + 1] += n
+
+    return top
+
+
+def test_single_sheet_bus_gets_group_stubs(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _two_connectors, "jj")
+
+    sch = (drawn / "top.kicad_sch").read_text()
+    assert _labels_on_bus(sch, "A[0..3]") == 2
+    assert sch.count('(label "A[0..3]"') == 2
+    assert _count(sch, "bus_entry") == 8
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def _one_group() -> Callable:
+    """Bus("A", 2) used only by J1 and its two resistors (one wiring group)."""
+
+    @circuit(name="top")
+    def top():
+        data = Bus("A", 2)
+        gnd = Net("GND_X")
+        j1 = Component(ref="J1", **CONN4)
+        for i, n in enumerate(data):
+            r = Component(ref="R", value="1k", **R)
+            j1[i + 1] += n
+            r[1] += n
+            r[2] += gnd
+        j1[3] += gnd
+        j1[4] += gnd
+
+    return top
+
+
+def test_single_group_bus_gets_no_stub(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _one_group, "og", draw_wires=True)
+
+    sch = (drawn / "top.kicad_sch").read_text()
+    assert _count(sch, "bus") == 0
+    assert _count(sch, "bus_entry") == 0
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
+    assert nets == base_nets
+
+
+def test_group_stubs_with_draw_wires(tmp_path: Path, monkeypatch) -> None:
+    base, drawn = _both(tmp_path, monkeypatch, _two_connectors, "jjw", draw_wires=True)
+
+    sch = (drawn / "top.kicad_sch").read_text()
+    assert _labels_on_bus(sch, "A[0..3]") == 2
+    assert _count(sch, "bus_entry") == 8
+
+    base_eval = evaluate_schematic(base / "top.kicad_sch", run_erc_check=True)
+    drawn_eval = evaluate_schematic(drawn / "top.kicad_sch", run_erc_check=True)
+    assert drawn_eval.tier0.passed, drawn_eval.tier0
+    assert drawn_eval.hard_defects.total <= base_eval.hard_defects.total, [
+        d.message for d in drawn_eval.defects if d.severity == "hard"
+    ]
+
+    erc, nets = _kicad_check(drawn, "top")
+    _, base_nets = _kicad_check(base, "top")
+    assert erc == 0
     assert nets == base_nets

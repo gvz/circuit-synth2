@@ -13,7 +13,7 @@ Layout for ``outward=(1, 0)`` (the run turns toward +y)::
 """
 
 from dataclasses import dataclass
-from typing import AbstractSet, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Dict, List, Optional, Sequence, Set, Tuple
 
 from circuit_synth.core.bus import BusRef
 from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect, snap
@@ -286,3 +286,146 @@ def boundary_stubs(
         placed.extend(rects)
         result[i] = drawing
     return [result[i] for i in range(len(pins))]
+
+
+def bus_groups(
+    bus_members: Sequence[str],
+    pins_by_net: Dict[str, Set[str]],
+    groups: Sequence[Set[str]],
+) -> List[Tuple[Set[str], List[str]]]:
+    """Split a bus's member pins on one sheet into component groups.
+
+    Args:
+        bus_members: Member net names in bus order.
+        pins_by_net: Net name -> references with a pin on that net.
+        groups: Component groups (e.g. local-wiring groups). A reference in
+            no group counts as a group of its own.
+
+    Returns:
+        ``(group refs, members the group uses in bus order)`` per group that
+        holds member pins: the given groups in order, then single components
+        sorted by reference. Empty when fewer than two groups hold members.
+    """
+    group_of: Dict[str, int] = {}
+    all_groups: List[Set[str]] = [set(g) for g in groups]
+    for i, g in enumerate(all_groups):
+        for ref in g:
+            group_of.setdefault(ref, i)
+    loose = sorted(
+        {ref for m in bus_members for ref in pins_by_net.get(m, ())} - set(group_of)
+    )
+    for ref in loose:
+        group_of[ref] = len(all_groups)
+        all_groups.append({ref})
+
+    used: Dict[int, List[str]] = {}
+    for member in bus_members:
+        for i in sorted({group_of[ref] for ref in pins_by_net.get(member, ())}):
+            used.setdefault(i, []).append(member)
+    if len(used) < 2:
+        return []
+    return [(all_groups[i], used[i]) for i in sorted(used)]
+
+
+#: Tie-break order of :func:`stub_side`: right, down, left, up.
+_SIDE_ORDER: Tuple[Tuple[int, int], ...] = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+
+def stub_side(
+    member_pin_positions: Sequence[Tuple[float, float, Tuple[int, int]]],
+) -> Tuple[int, int]:
+    """Outward direction shared by most member pins of a group.
+
+    Args:
+        member_pin_positions: ``(x, y, outward)`` per member pin, ``outward``
+            being the unit vector pointing away from the symbol body.
+
+    Returns:
+        The most common ``outward``; ties go right, then down, left, up.
+    """
+    counts = {side: 0 for side in _SIDE_ORDER}
+    for _, _, outward in member_pin_positions:
+        key = (int(outward[0]), int(outward[1]))
+        if key in counts:
+            counts[key] += 1
+    return max(_SIDE_ORDER, key=lambda side: counts[side])
+
+
+def stub_beside(
+    keepout: Rect,
+    side: Tuple[int, int],
+    bus_label: str,
+    members: Sequence[str],
+    obstacles: Sequence[Rect],
+    align: Optional[float] = None,
+    gap: float = _PITCH,
+    max_steps: int = 20,
+) -> Optional[BusDrawing]:
+    """Place a group's bus stub on free space beside ``side`` of ``keepout``.
+
+    The stub's member wires point back at the group (its ``outward`` is
+    ``-side``). It starts ``gap`` mm beyond the keepout on that side, with
+    its first member label at ``align`` along the side (or centred on the
+    keepout when ``align`` is None). Candidates move away from the
+    keepout and along the side in 2.54 mm steps, nearest first, until the
+    stub's boxes (:func:`drawing_rects`) touch none of ``obstacles``.
+
+    Args:
+        keepout: The group's keepout box.
+        side: Side of the group to place the stub on (unit vector).
+        bus_label: The bus label text, e.g. ``"D[0..3]"``.
+        members: Member names the group uses, in bus order.
+        obstacles: Boxes the stub must not touch (include ``keepout``).
+        align: Coordinate along the side (y for a left or right side, x
+            otherwise) for the first member label, e.g. the first member pin.
+        gap: Minimum distance between the stub and the keepout, in mm.
+        max_steps: Search range in 2.54 mm steps, away and along the side.
+
+    Returns:
+        The drawing, or None when no candidate is free.
+    """
+    sx, sy = side
+    outward = (-sx, -sy)
+    trial = stub((0.0, 0.0), outward, bus_label, members)
+    ext = trial.bbox()
+    kx, ky = keepout.center
+    ex, ey = ext.center
+    if align is not None and trial.member_labels:
+        first = trial.member_labels[0]
+        ex, ey = first.x, first.y
+        kx = ky = align
+    if sx:
+        base_x = (
+            _ceil_pitch(keepout.x2 + gap - ext.x1)
+            if sx > 0
+            else _floor_pitch(keepout.x1 - gap - ext.x2)
+        )
+        base_y = round(round((ky - ey) / _PITCH) * _PITCH, 4)
+    else:
+        base_y = (
+            _ceil_pitch(keepout.y2 + gap - ext.y1)
+            if sy > 0
+            else _floor_pitch(keepout.y1 - gap - ext.y2)
+        )
+        base_x = round(round((kx - ex) / _PITCH) * _PITCH, 4)
+    along = (abs(sy), abs(sx))
+    candidates = sorted(
+        (
+            (away, shift)
+            for away in range(max_steps + 1)
+            for shift in range(-max_steps, max_steps + 1)
+        ),
+        key=lambda c: (c[0] + abs(c[1]), abs(c[1]), c[1]),
+    )
+    for away, shift in candidates:
+        ax = base_x + (sx * away + along[0] * shift) * _PITCH
+        ay = base_y + (sy * away + along[1] * shift) * _PITCH
+        drawing = stub((round(ax, 4), round(ay, 4)), outward, bus_label, members)
+        box = drawing.bbox()
+        near = [o for o in obstacles if o.intersects(box)]
+        if not near:
+            return drawing
+        rects = drawing_rects(drawing)
+        if not any(r.intersects(o) for r in rects for o in near):
+            return drawing
+    return None

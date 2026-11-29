@@ -193,3 +193,81 @@ def test_boundary_stubs_nest_without_touching():
     a = bus_drawing.drawing_rects(upper)
     b = bus_drawing.drawing_rects(lower)
     assert not any(r.intersects(o) for r in a for o in b)
+
+
+def test_bus_groups_needs_two_groups():
+    members = ["D0", "D1", "D2"]
+    one = {"D0": {"U1"}, "D1": {"U1"}, "D2": {"R1"}}
+    assert bus_drawing.bus_groups(members, one, [{"U1", "R1"}]) == []
+
+    spread = {"D0": {"U1", "U2"}, "D1": {"R1"}, "D2": set()}
+    got = bus_drawing.bus_groups(members, spread, [{"U2", "R1"}])
+    assert sorted((sorted(g), m) for g, m in got) == [
+        (["R1", "U2"], ["D0", "D1"]),
+        (["U1"], ["D0"]),
+    ]
+
+
+def test_bus_groups_keeps_bus_order():
+    members = ["D0", "D1", "D2"]
+    pins = {"D2": {"U1", "U2"}, "D0": {"U1", "U2"}}
+    got = bus_drawing.bus_groups(members, pins, [])
+    assert [m for _, m in got] == [["D0", "D2"], ["D0", "D2"]]
+
+
+def test_stub_side_majority():
+    pins = [(0, 0, (-1, 0)), (0, 2.54, (-1, 0)), (0, 5.08, (-1, 0)), (1, 1, (0, -1))]
+    assert bus_drawing.stub_side(pins) == (-1, 0)
+
+
+def test_stub_side_ties_prefer_right_then_down():
+    assert bus_drawing.stub_side([(0, 0, (-1, 0)), (0, 0, (1, 0))]) == (1, 0)
+    assert bus_drawing.stub_side([(0, 0, (0, -1)), (0, 0, (0, 1))]) == (0, 1)
+
+
+def _rect(x1, y1, x2, y2):
+    from circuit_synth.kicad.sch_gen.local_wiring.geometry import Rect
+
+    return Rect(x1, y1, x2, y2)
+
+
+@pytest.mark.parametrize("side", [(1, 0), (-1, 0), (0, 1), (0, -1)])
+def test_stub_beside_lands_outside_keepout_on_that_side(side):
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    d = bus_drawing.stub_beside(keepout, side, "D[0..3]", D4, [keepout])
+    assert d is not None
+    _check_invariants(d, D4)
+    rects = bus_drawing.drawing_rects(d)
+    assert not any(r.intersects(keepout) for r in rects)
+    cx, cy = d.bbox().center
+    kx, ky = keepout.center
+    assert (cx - kx) * side[0] + (cy - ky) * side[1] > 0
+    # Member wires point back at the group.
+    assert (
+        d.member_labels[0].rotation == bus_drawing._LABEL_ROTATION[(-side[0], -side[1])]
+    )
+
+
+def test_stub_beside_aligns_first_member_with_pin():
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout], align=53.34)
+    assert d.member_labels[0].y == pytest.approx(53.34)
+    assert d.bbox().x2 <= keepout.x1
+
+
+def test_stub_beside_avoids_obstacles():
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    first = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout])
+    blocker = first.bbox()
+    d = bus_drawing.stub_beside(keepout, (-1, 0), "D[0..3]", D4, [keepout, blocker])
+    assert d is not None
+    assert not any(r.intersects(blocker) for r in bus_drawing.drawing_rects(d))
+
+
+def test_stub_beside_gives_up_when_no_space():
+    keepout = _rect(50.8, 50.8, 63.5, 63.5)
+    everything = _rect(-1000, -1000, 1000, 1000)
+    assert (
+        bus_drawing.stub_beside(keepout, (1, 0), "D[0..3]", D4, [keepout, everything])
+        is None
+    )

@@ -283,8 +283,14 @@ def _power_value_default_pos(
     return (px, py - offset, "center")
 
 
-def _compute_content_bounds(schematic, power_fixes: Sequence[dict]) -> Optional[Rect]:
-    """Compute bounding box of all existing visual elements on ``schematic``."""
+def content_rects(schematic, power_fixes: Sequence[dict]) -> List[Rect]:
+    """Boxes of every existing visual element on ``schematic``, one per element.
+
+    Components (body and pins, or a power symbol and its value), wires and
+    buses, bus entries, local and hierarchical labels and sheets with their
+    name and file text. ``power_fixes`` is accepted for symmetry with
+    :func:`_compute_content_bounds`.
+    """
     rects: List[Rect] = []
     data = getattr(schematic, "_data", {}) or {}
 
@@ -339,7 +345,12 @@ def _compute_content_bounds(schematic, power_fixes: Sequence[dict]) -> Optional[
         # KiCad draws Sheetname ~2.5 mm above sy and Sheetfile ~2.5 mm below sy + sh_h
         name_w, _ = _estimate_text_size(str(sh.get("name", "")), 1.27)
         rects.append(Rect(sx, sy - 3.5, max(sx + sw, sx + name_w), sy + sh_h + 3.0))
+    return rects
 
+
+def _compute_content_bounds(schematic, power_fixes: Sequence[dict]) -> Optional[Rect]:
+    """Compute bounding box of all existing visual elements on ``schematic``."""
+    rects = content_rects(schematic, power_fixes)
     if not rects:
         return None
     out = rects[0]
